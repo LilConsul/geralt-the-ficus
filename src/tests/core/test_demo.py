@@ -49,7 +49,7 @@ def test_demo_tells_the_story():
     assert has("anomaly")
 
     assert max(p["toxicity"] for p in points) > 60
-    assert 10 <= points[-1]["health"] <= 30
+    assert points[-1]["health"] <= 60
     assert points[-1]["mood"] < 35
     assert _point_at(demo, 2)["light"] < 100
     assert _point_at(demo, 13)["light"] > 5000

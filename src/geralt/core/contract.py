@@ -38,8 +38,8 @@ UNITS = {
 PERCENT_METRICS = ("mood", "health", "toxicity")
 COMFORT = {
     "soil_moisture": (40.0, 70.0),
-    "air_temperature": (18.0, 24.0),
-    "air_humidity": (40.0, 60.0),
+    "air_temperature": (18.0, 27.0),
+    "air_humidity": (40.0, 80.0),
     "light": (5000.0, None),
 }
 TOGGLES = ("auto_water", "auto_window", "grow_lamp")
