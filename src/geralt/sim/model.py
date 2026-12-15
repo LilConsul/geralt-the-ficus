@@ -1,19 +1,4 @@
-"""The plant model behind the collector (issue 1, owner: Valerii).
-
-THIS IS CORE'S STAND-IN so `uv run app` works before issue 1 lands. Issue 1
-replaces the internals; the public interface (spec §5.3) must stay:
-
-    PlantModel(seed, sim_start)
-    .sim_time, .toggles
-    .apply(command) -> list[event]      a §5.2 command, events with source "user"
-    .tick(sim_dt_seconds) -> list[event] automation and random events
-    .point() -> dict                     a §5.1 point
-    .state() -> dict                     the §5.1 "state" object
-
-Random events come from `geralt.sim.events.roll_events` and Geralt's reaction from
-`geralt.analysis.health.assess`. While those still raise NotImplementedError,
-no random events happen and `fallback_assess` stands in for `assess`.
-"""
+"""Geralt's room, care and health on the collector's simulated clock."""
 
 import random
 import sys
@@ -27,6 +12,9 @@ from geralt.sim import events
 LAMP_HOURS = range(7, 20)
 MOOD_TIME_CONSTANT_S = 1200.0  # mood covers ~63 % of the gap to its target in 20 sim minutes
 THIRSTY = 25.0
+SUNLIGHT_FACTOR = {"sunny": 1.0, "cloudy": 0.35, "heatwave": 1.1}
+WEATHER_TEMPERATURE_OFFSET = {"sunny": 0.0, "cloudy": -1.0, "heatwave": 5.0}
+WINDOW_COOLING_C = 1.5
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
@@ -82,7 +70,10 @@ def fallback_assess(conditions: dict) -> dict:
     if conditions["soil_moisture"] < THIRSTY:
         target -= 25
     target = _clamp(target)
-    return {"mood_target": target, "health_per_hour": (target - 50) / 50 * 20, "notices": notices}
+    # Severe drought speeds up health loss without changing the comfort range.
+    drought = max(0.0, THIRSTY - conditions["soil_moisture"]) / THIRSTY
+    health_per_hour = (target - 50) / 50 * 20 - 10 * drought
+    return {"mood_target": target, "health_per_hour": health_per_hour, "notices": notices}
 
 
 class PlantModel:
@@ -90,13 +81,15 @@ class PlantModel:
 
     def __init__(self, seed: int = 7, sim_start: datetime | None = None):
         self.rng = random.Random(seed)
+        self._event_rng = random.Random(self.rng.getrandbits(64))
         self.sim_time = sim_start or datetime.now(timezone.utc).replace(microsecond=0)
+        self._weather_since = self.sim_time
         self.toggles = {"auto_water": True, "auto_window": True, "grow_lamp": True}
         self.soil, self.mood, self.health, self.toxicity = 55.0, 75.0, 90.0, 0.0
         self.alive, self.window_open = True, False
         self.weather, self.pests = "sunny", None
         self.stuffiness = 0.0
-        self.anomaly: tuple[str, float, datetime] | None = None
+        self._draft: tuple[float, datetime] | None = None
         self._environment()
 
     # --- the interface ---------------------------------------------------
@@ -130,9 +123,11 @@ class PlantModel:
         hours = sim_dt_seconds / 3600
         self.sim_time += timedelta(seconds=sim_dt_seconds)
         happened = self._random_events(sim_dt_seconds)
-        self._environment(hours)
-        happened += self._automation()
+        happened += self._environment(hours)
         self.soil = _clamp(self.soil - (8 + 0.5 * max(0.0, self.temperature - 21)) * hours)
+        if self.toggles["auto_water"] and self.alive and self.soil < THIRSTY:
+            self.soil = _clamp(self.soil + 40)
+            happened.append(self._event("water", "automation", "Soil below 25%: auto-watered"))
         self.toxicity = _clamp(self.toxicity - 2.5 * hours)
         if self.alive:
             reaction = self._assess()
@@ -167,18 +162,18 @@ class PlantModel:
             "pests": self.pests,
         }
 
-    # --- internals (issue 1 may replace all of this) ----------------------
+    # --- internals ------------------------------------------------------
 
     def _event(self, kind: str, source: str, detail: str) -> dict:
         return {"time": self.sim_time.isoformat(), "kind": kind, "source": source, "detail": detail}
 
     def _hour(self) -> float:
-        return self.sim_time.hour + self.sim_time.minute / 60
+        return self.sim_time.hour + self.sim_time.minute / 60 + self.sim_time.second / 3600
 
-    def _environment(self, hours: float = 0.0) -> None:
+    def _environment(self, hours: float = 0.0) -> list[dict]:
         hour = self._hour()
-        daylight = max(0.0, sin(pi * (hour - 6) / 14)) if 6 <= hour <= 20 else 0.0
-        sun = daylight * 12000 * {"sunny": 1.0, "cloudy": 0.35, "heatwave": 1.1}[self.weather]
+        daylight = sin(pi * (hour - 6) / 14) if 6 < hour < 20 else 0.0
+        sun = daylight * 12000 * SUNLIGHT_FACTOR[self.weather]
         lamp = 1500.0 if self.toggles["grow_lamp"] and int(hour) in LAMP_HOURS else 0.0
         noise = self.rng.gauss(0, 120) if sun + lamp > 0 else 0.0
         self.light = max(0.0, sun + lamp + noise)
@@ -186,34 +181,44 @@ class PlantModel:
             self.stuffiness = max(0.0, self.stuffiness - 3.0 * hours)
         else:
             self.stuffiness = min(8.0, self.stuffiness + 0.8 * hours)
-        temperature = 19.0 + 4.0 * daylight + self.stuffiness + self.rng.gauss(0, 0.15)
-        temperature += 5.0 if self.weather == "heatwave" else 0.0
-        temperature -= 1.5 if self.window_open else 0.0
-        if self.anomaly and self.sim_time < self.anomaly[2]:
-            temperature += self.anomaly[1]
-        self.temperature = temperature
-        self.humidity = _clamp(56.0 - 2.2 * (temperature - 19.0) + self.rng.gauss(0, 0.6))
-
-    def _automation(self) -> list[dict]:
-        happened = []
-        if self.toggles["auto_water"] and self.alive and self.soil < THIRSTY:
-            self.soil = _clamp(self.soil + 40)
-            happened.append(self._event("water", "automation", "Soil below 25%: auto-watered"))
-        if self.toggles["auto_window"]:
-            if not self.window_open and self.temperature > 24:
-                self.window_open = True
-                happened.append(self._event("window_open", "automation", "Too warm: Aard"))
-            elif self.window_open and self.temperature < 21:
-                self.window_open = False
-                happened.append(self._event("window_close", "automation", "Cool again"))
+        temperature = 19.0 + 4.0 * daylight + self.stuffiness
+        temperature += WEATHER_TEMPERATURE_OFFSET[self.weather]
+        if self._draft is not None:
+            temperature += self._draft[0]
+        happened = self._auto_window(temperature)
+        if self.window_open:
+            temperature -= WINDOW_COOLING_C
+        self.temperature = temperature + self.rng.gauss(0, 0.15)
+        self.humidity = _clamp(56.0 - 2.2 * (self.temperature - 19.0) + self.rng.gauss(0, 0.6))
         return happened
 
-    def _random_events(self, sim_dt_seconds: float) -> list[dict]:
-        try:
-            rolled = events.roll_events(self.rng, self.state(), sim_dt_seconds)
-        except NotImplementedError:
+    def _auto_window(self, closed_room_temperature: float) -> list[dict]:
+        if not self.toggles["auto_window"]:
             return []
-        except Exception as error:  # issue 1's bug must not stop the live session
+        if not self.window_open and (closed_room_temperature > 24 or self.stuffiness >= 3):
+            self.window_open = True
+            detail = "Too warm: Aard" if closed_room_temperature > 24 else "Stuffy room: Aard"
+            return [self._event("window_open", "automation", detail)]
+        if (
+            self.window_open
+            and closed_room_temperature - WINDOW_COOLING_C < 21
+            and self.stuffiness <= 0.75
+        ):
+            self.window_open = False
+            return [self._event("window_close", "automation", "Cool and aired out")]
+        return []
+
+    def _random_events(self, sim_dt_seconds: float) -> list[dict]:
+        if self._draft is not None and self.sim_time >= self._draft[1]:
+            self._draft = None
+        room_state = {
+            **self.state(),
+            "weather_age_s": (self.sim_time - self._weather_since).total_seconds(),
+            "draft_active": self._draft is not None,
+        }
+        try:
+            rolled = events.roll_events(self._event_rng, room_state, sim_dt_seconds)
+        except Exception as error:  # keep the live session running if the roller fails
             print(f"[model] roll_events failed: {error!r}", file=sys.stderr)
             return []
         happened = []
@@ -222,11 +227,12 @@ class PlantModel:
             effect = event.get("effect") or {}
             if "weather" in effect:
                 self.weather = effect["weather"]
+                self._weather_since = self.sim_time
             if "pests" in effect:
                 self.pests = effect["pests"]
-            if "metric" in effect:
-                until = self.sim_time + timedelta(seconds=effect.get("duration_s", 600))
-                self.anomaly = (effect["metric"], float(effect.get("delta", 0.0)), until)
+            if effect.get("metric") == "air_temperature":
+                until = self.sim_time + timedelta(seconds=effect["duration_s"])
+                self._draft = (effect["delta"], until)
             happened.append(event)
         return happened
 

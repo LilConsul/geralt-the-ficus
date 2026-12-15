@@ -57,21 +57,109 @@ def test_day_is_brighter_than_night():
     assert model.point()["light"] > 5000
 
 
-def test_care_off_kills_geralt_within_half_a_day():
+def test_soil_dries_faster_in_a_warmer_room():
+    cool = PlantModel(seed=2, sim_start=MIDNIGHT)
+    warm = PlantModel(seed=2, sim_start=MIDNIGHT + timedelta(hours=12))
+
+    _run(cool, 1)
+    _run(warm, 1)
+
+    assert warm.point()["air_temperature"] > cool.point()["air_temperature"]
+    assert warm.point()["soil_moisture"] < cool.point()["soil_moisture"] < 55
+
+
+def test_weather_lasts_at_least_six_simulated_hours():
+    model = PlantModel(seed=5, sim_start=MIDNIGHT)
+    happened = _run(model, 72)
+    changes = [event for event in happened if event["kind"] == "weather_change"]
+
+    assert changes
+    previous_time = MIDNIGHT
+    previous_weather = "sunny"
+    for event in changes:
+        event_time = datetime.fromisoformat(event["time"])
+        assert event_time - previous_time >= timedelta(hours=6)
+        assert event["effect"]["weather"] != previous_weather
+        previous_time = event_time
+        previous_weather = event["effect"]["weather"]
+    assert model.state()["weather"] == previous_weather
+
+
+def test_auto_window_airs_out_a_stuffy_room_even_when_it_is_cool():
+    vented = PlantModel(seed=1, sim_start=MIDNIGHT)
+    closed = PlantModel(seed=1, sim_start=MIDNIGHT)
+    closed.apply(_cmd("set_toggle", toggle="auto_window", enabled=False))
+
+    for _ in range(120):  # four simulated hours, before sunrise
+        happened = vented.tick(TICK)
+        closed.tick(TICK)
+        if any(event["kind"] == "window_open" for event in happened):
+            break
+    else:
+        pytest.fail("The window stayed closed in a stuffy room")
+
+    assert closed.state()["window_open"] is False
+    assert closed.point()["air_temperature"] < 24
+    assert vented.point()["air_temperature"] < closed.point()["air_temperature"]
+    assert vented.point()["air_humidity"] > closed.point()["air_humidity"]
+    assert any(event["kind"] == "window_close" for event in _run(vented, 1.5))
+    assert vented.state()["window_open"] is False
+
+
+def test_cold_draft_temporarily_cools_the_room():
     model = PlantModel(seed=2, sim_start=MIDNIGHT)
+    model.apply(_cmd("set_toggle", toggle="auto_window", enabled=False))
+    for _ in range(60):
+        temperature_before = model.point()["air_temperature"]
+        if any(event["kind"] == "anomaly" for event in model.tick(TICK)):
+            break
+    else:
+        pytest.fail("No cold draft occurred")
+
+    assert model.point()["air_temperature"] < temperature_before - 3
+    _run(model, 4 * TICK / 3600)
+    assert model.point()["air_temperature"] < temperature_before - 3
+    model.tick(TICK)
+    assert model.point()["air_temperature"] == pytest.approx(temperature_before, abs=1)
+
+
+@pytest.mark.parametrize(("start_hour", "seed"), [(0, 2), (6, 4), (12, 6), (18, 3)])
+def test_care_off_kills_geralt_in_three_to_five_real_minutes(start_hour, seed):
+    start = MIDNIGHT + timedelta(hours=start_hour)
+    model = PlantModel(seed=seed, sim_start=start)
     for toggle in list(model.toggles):
         model.apply(_cmd("set_toggle", toggle=toggle, enabled=False))
     happened = _run(model, 12)
+    [death] = [event for event in happened if event["kind"] == "death"]
+
+    time_to_death = datetime.fromisoformat(death["time"]) - start
+    assert timedelta(hours=6) <= time_to_death <= timedelta(hours=10)
     assert model.state()["alive"] is False
-    assert [e["kind"] for e in happened].count("death") == 1
 
 
 def test_care_on_keeps_him_alive():
-    model = PlantModel(seed=2, sim_start=MIDNIGHT)
+    model = PlantModel(seed=5, sim_start=MIDNIGHT)
     happened = _run(model, 24)
     assert model.state()["alive"] is True
     assert model.state()["health"] > 50
     assert any(e["kind"] == "water" and e["source"] == "automation" for e in happened)
+
+
+def test_auto_water_refills_dry_soil_on_the_tick_it_needs_water():
+    watered = PlantModel(seed=2, sim_start=MIDNIGHT)
+    unwatered = PlantModel(seed=2, sim_start=MIDNIGHT)
+    unwatered.apply(_cmd("set_toggle", toggle="auto_water", enabled=False))
+
+    for _ in range(180):
+        happened = watered.tick(TICK)
+        assert not any(event["kind"] == "water" for event in unwatered.tick(TICK))
+        if unwatered.point()["soil_moisture"] < 25:
+            break
+    else:
+        pytest.fail("The soil did not dry out")
+
+    assert any(event["kind"] == "water" and event["source"] == "automation" for event in happened)
+    assert watered.point()["soil_moisture"] > 60
 
 
 def test_commands_change_the_plant():
@@ -86,17 +174,36 @@ def test_commands_change_the_plant():
     model.apply(_cmd("fertilize"))
     assert model.state()["toxicity"] > toxicity
     assert model.apply(_cmd("banish_pests")) == []  # no pests yet
+    fertilized_toxicity = model.state()["toxicity"]
+    _run(model, 1)
+    assert model.state()["toxicity"] < fertilized_toxicity
 
 
-def test_dead_geralt_only_listens_to_revive():
+def test_pests_persist_until_banished():
+    model = PlantModel(seed=2, sim_start=MIDNIGHT)
+    happened = _run(model, 12)
+    [infestation] = [event for event in happened if event["kind"] == "pests_appeared"]
+    assert model.state()["pests"] == infestation["effect"]["pests"]
+
+    [banished] = model.apply(_cmd("banish_pests"))
+    assert (banished["kind"], banished["source"]) == ("pests_banished", "user")
+    assert model.state()["pests"] is None
+
+
+def test_reviving_restores_health_without_resetting_the_room():
     model = PlantModel(seed=3, sim_start=MIDNIGHT)
     for toggle in list(model.toggles):
         model.apply(_cmd("set_toggle", toggle=toggle, enabled=False))
     _run(model, 12)
     assert model.apply(_cmd("water_now")) == []
+    before = model.point()
+    [toggle] = model.apply(_cmd("set_toggle", toggle="grow_lamp", enabled=True))
+    assert (toggle["kind"], model.toggles["grow_lamp"]) == ("toggle", True)
     [event] = model.apply(_cmd("revive"))
-    assert event["kind"] == "revive"
-    assert model.state()["alive"] is True and model.state()["health"] >= 40
+    assert (event["kind"], event["source"]) == ("revive", "user")
+    assert model.state()["alive"] is True
+    assert model.state()["health"] == model.state()["mood"] == 40
+    assert model.point()["soil_moisture"] == before["soil_moisture"]
     assert model.apply(_cmd("revive")) == []  # already alive
 
 
@@ -110,11 +217,47 @@ def test_mood_reacts_within_twenty_real_seconds(monkeypatch):
     assert before - model.state()["mood"] >= 15
 
 
+def test_grow_lamp_changes_light_and_mood_before_dusk():
+    start = MIDNIGHT + timedelta(hours=18)
+    lit = PlantModel(seed=5, sim_start=start)
+    unlit = PlantModel(seed=5, sim_start=start)
+    unlit.apply(_cmd("set_toggle", toggle="grow_lamp", enabled=False))
+
+    _run(lit, 20 * TICK / 3600)
+    _run(unlit, 20 * TICK / 3600)
+
+    assert lit.point()["light"] > unlit.point()["light"]
+    assert lit.state()["mood"] > unlit.state()["mood"] + 10
+
+
 def test_same_seed_same_run():
     first, second = PlantModel(seed=5, sim_start=MIDNIGHT), PlantModel(seed=5, sim_start=MIDNIGHT)
-    _run(first, 3)
-    _run(second, 3)
+    first_events = _run(first, 48)
+    assert {"weather_change", "pests_appeared", "anomaly"} <= {e["kind"] for e in first_events}
+    assert first_events == _run(second, 48)
     assert first.point() == second.point()
+    assert first.state() == second.state()
+
+
+def test_ten_thousand_ticks_survive_contract_validation_with_death_and_revive():
+    model = PlantModel(seed=7, sim_start=MIDNIGHT)
+    for toggle in model.toggles:
+        model.apply(_cmd("set_toggle", toggle=toggle, enabled=False))
+
+    revives = 0
+    for _ in range(10_000):
+        happened = []
+        if not model.state()["alive"]:
+            happened += model.apply(_cmd("revive"))
+            revives += 1
+        happened += model.tick(TICK)
+        snapshot = {**_snapshot(model), "events": happened}
+        validate_geralt_snapshot(snapshot)
+        assert 0 <= model.point()["soil_moisture"] <= 100
+        assert 0 <= model.point()["air_humidity"] <= 100
+        assert model.point()["light"] >= 0
+
+    assert revives > 1
 
 
 def test_uses_teammate_functions_when_present(monkeypatch):
