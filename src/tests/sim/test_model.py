@@ -400,20 +400,22 @@ def test_random_events_cannot_fake_their_time_or_source(monkeypatch):
 
 
 def test_cold_draft_without_a_duration_uses_the_default(monkeypatch):
-    monkeypatch.setattr(
-        events,
-        "roll_events",
-        lambda rng, state, dt: [
-            {
-                "kind": "anomaly",
-                "detail": "A cold draft dropped the room temperature",
-                "effect": {"metric": "air_temperature", "delta": -4.0},
-            }
-        ],
-    )
+    first_roll = [
+        {
+            "kind": "anomaly",
+            "detail": "A cold draft dropped the room temperature",
+            "effect": {"metric": "air_temperature", "delta": -4.0},
+        }
+    ]
+    rolls = iter((first_roll,))
+    monkeypatch.setattr(events, "roll_events", lambda rng, state, dt: next(rolls, []))
     model = PlantModel(seed=2, sim_start=MIDNIGHT)
     before = model.point()["air_temperature"]
 
     [draft] = model.tick(TICK)
     assert draft["kind"] == "anomaly"
     assert model.point()["air_temperature"] < before - 3
+    _run(model, 4 * TICK / 3600)
+    assert model.point()["air_temperature"] < before - 3
+    model.tick(TICK)
+    assert model.point()["air_temperature"] == pytest.approx(before, abs=1)

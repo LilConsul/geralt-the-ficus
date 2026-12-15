@@ -21,18 +21,16 @@ def _occurs(rng: random.Random, seconds: float, mean_hours: float) -> bool:
 def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[dict]:
     """Roll events without mutating state.
 
-    Pass the current ISO simulated timestamp as `sim_time` to stamp events.
-    The model also passes weather age at the end of the tick and whether a
-    draft is active. Without those fields, weather and drafts are eligible.
+    For a positive tick, state includes `sim_time`, the current ISO simulated
+    timestamp. If omitted, `weather_age_s` starts at zero and `draft_active`
+    defaults to false.
     """
     if sim_dt_seconds <= 0:
         return []
 
-    stamp = {"source": "random"}
-    if "sim_time" in state:
-        stamp["time"] = state["sim_time"]
+    stamp = {"source": "random", "time": state["sim_time"]}
     rolled = []
-    weather_age = state.get("weather_age_s", MIN_WEATHER_SECONDS + sim_dt_seconds)
+    weather_age = state.get("weather_age_s", 0.0)
     eligible_seconds = min(sim_dt_seconds, max(0.0, weather_age - MIN_WEATHER_SECONDS))
     if _occurs(rng, eligible_seconds, WEATHER_CHANGE_MEAN_HOURS):
         alternatives = [weather for weather in WEATHER if weather != state["weather"]]

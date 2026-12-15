@@ -7,9 +7,10 @@ from math import exp, isfinite, pi, sin
 from typing import NamedTuple
 
 from geralt.analysis import health
-from geralt.core.contract import COMFORT, DEFAULT_TIME_SCALE
+from geralt.core.contract import COMFORT
 from geralt.sim import events
 
+MAX_STEP_SECONDS = 120
 LAMP_HOURS = range(7, 20)
 MOOD_TIME_CONSTANT_S = 1200.0  # mood covers ~63 % of the gap to its target in 20 sim minutes
 THIRSTY = 25.0
@@ -135,7 +136,7 @@ class PlantModel:
         happened = []
         while self.sim_time < end_time:
             remaining = (end_time - self.sim_time).total_seconds()
-            step = min(remaining, DEFAULT_TIME_SCALE)
+            step = min(remaining, MAX_STEP_SECONDS)
             happened += self._step(step)
         return happened
 

@@ -3,6 +3,8 @@ import random
 from geralt.core.contract import PESTS, WEATHER
 from geralt.sim.events import roll_events
 
+SIM_TIME = "2026-12-06T16:00:00+00:00"
+
 
 class FixedRoll(random.Random):
     def __init__(self, value: float = 0.0):
@@ -14,8 +16,14 @@ class FixedRoll(random.Random):
 
 
 def test_eligible_weather_pests_and_draft_can_roll_together():
-    sim_time = "2026-12-06T16:00:00+00:00"
-    state = {"weather": "sunny", "pests": None, "alive": True, "sim_time": sim_time}
+    state = {
+        "weather": "sunny",
+        "weather_age_s": 8 * 3600,
+        "pests": None,
+        "alive": True,
+        "sim_time": SIM_TIME,
+    }
+    original_state = state.copy()
 
     rolled = {event["kind"]: event for event in roll_events(FixedRoll(), state, 120)}
 
@@ -28,8 +36,16 @@ def test_eligible_weather_pests_and_draft_can_roll_together():
         "duration_s": 600,
     }
     assert all(event["source"] == "random" and event["detail"] for event in rolled.values())
-    assert all(event["time"] == sim_time for event in rolled.values())
-    assert state == {"weather": "sunny", "pests": None, "alive": True, "sim_time": sim_time}
+    assert all(event["time"] == SIM_TIME for event in rolled.values())
+    assert state == original_state
+
+
+def test_weather_with_no_elapsed_age_cannot_change():
+    state = {"weather": "sunny", "pests": None, "alive": False, "sim_time": SIM_TIME}
+
+    [draft] = roll_events(FixedRoll(), state, 120)
+    assert draft["kind"] == "anomaly"
+    assert draft["time"] == SIM_TIME
 
 
 def test_pests_and_drafts_do_not_stack():
@@ -38,6 +54,7 @@ def test_pests_and_drafts_do_not_stack():
         "weather_age_s": 0,
         "pests": "aphids",
         "draft_active": True,
+        "sim_time": SIM_TIME,
     }
 
     assert roll_events(FixedRoll(), state, 120) == []
@@ -50,7 +67,13 @@ def test_no_events_when_no_simulated_time_passes():
 
 
 def test_longer_steps_give_drafts_more_chances_to_occur():
-    state = {"weather": "cloudy", "weather_age_s": 0, "pests": None, "alive": False}
+    state = {
+        "weather": "cloudy",
+        "weather_age_s": 0,
+        "pests": None,
+        "alive": False,
+        "sim_time": SIM_TIME,
+    }
 
     assert roll_events(FixedRoll(0.1), state, 120) == []
     assert [event["kind"] for event in roll_events(FixedRoll(0.1), state, 3600)] == ["anomaly"]
