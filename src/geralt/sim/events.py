@@ -9,6 +9,7 @@ MIN_WEATHER_SECONDS = 6 * 3600
 WEATHER_CHANGE_MEAN_HOURS = 8.0  # after the minimum duration
 PEST_MEAN_HOURS = 18.0
 DRAFT_MEAN_HOURS = 4.0
+DRAFT_DURATION_SECONDS = 600
 WEATHER_WEIGHTS = {"sunny": 1.0, "cloudy": 1.0, "heatwave": 0.1}
 
 
@@ -18,14 +19,18 @@ def _occurs(rng: random.Random, seconds: float, mean_hours: float) -> bool:
 
 
 def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[dict]:
-    """Roll events without mutating state. The model supplies simulated timestamps.
+    """Roll events without mutating state.
 
-    The model also supplies weather age at the end of the tick and whether a
+    Pass the current ISO simulated timestamp as `sim_time` to stamp events.
+    The model also passes weather age at the end of the tick and whether a
     draft is active. Without those fields, weather and drafts are eligible.
     """
     if sim_dt_seconds <= 0:
         return []
 
+    stamp = {"source": "random"}
+    if "sim_time" in state:
+        stamp["time"] = state["sim_time"]
     rolled = []
     weather_age = state.get("weather_age_s", MIN_WEATHER_SECONDS + sim_dt_seconds)
     eligible_seconds = min(sim_dt_seconds, max(0.0, weather_age - MIN_WEATHER_SECONDS))
@@ -35,7 +40,7 @@ def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[
         rolled.append(
             {
                 "kind": "weather_change",
-                "source": "random",
+                **stamp,
                 "detail": f"Weather changed to {weather}",
                 "effect": {"weather": weather},
             }
@@ -50,7 +55,7 @@ def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[
         rolled.append(
             {
                 "kind": "pests_appeared",
-                "source": "random",
+                **stamp,
                 "detail": f"{pest.replace('_', ' ').capitalize()} on the leaves",
                 "effect": {"pests": pest},
             }
@@ -60,9 +65,13 @@ def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[
         rolled.append(
             {
                 "kind": "anomaly",
-                "source": "random",
+                **stamp,
                 "detail": "A cold draft dropped the room temperature",
-                "effect": {"metric": "air_temperature", "delta": -4.0, "duration_s": 600},
+                "effect": {
+                    "metric": "air_temperature",
+                    "delta": -4.0,
+                    "duration_s": DRAFT_DURATION_SECONDS,
+                },
             }
         )
     return rolled

@@ -14,7 +14,8 @@ class FixedRoll(random.Random):
 
 
 def test_eligible_weather_pests_and_draft_can_roll_together():
-    state = {"weather": "sunny", "pests": None, "alive": True}
+    sim_time = "2026-12-06T16:00:00+00:00"
+    state = {"weather": "sunny", "pests": None, "alive": True, "sim_time": sim_time}
 
     rolled = {event["kind"]: event for event in roll_events(FixedRoll(), state, 120)}
 
@@ -27,7 +28,8 @@ def test_eligible_weather_pests_and_draft_can_roll_together():
         "duration_s": 600,
     }
     assert all(event["source"] == "random" and event["detail"] for event in rolled.values())
-    assert state == {"weather": "sunny", "pests": None, "alive": True}
+    assert all(event["time"] == sim_time for event in rolled.values())
+    assert state == {"weather": "sunny", "pests": None, "alive": True, "sim_time": sim_time}
 
 
 def test_pests_and_drafts_do_not_stack():

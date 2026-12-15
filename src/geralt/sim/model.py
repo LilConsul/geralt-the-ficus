@@ -4,9 +4,10 @@ import random
 import sys
 from datetime import datetime, timedelta, timezone
 from math import exp, isfinite, pi, sin
+from typing import NamedTuple
 
 from geralt.analysis import health
-from geralt.core.contract import COMFORT
+from geralt.core.contract import COMFORT, DEFAULT_TIME_SCALE
 from geralt.sim import events
 
 LAMP_HOURS = range(7, 20)
@@ -15,6 +16,11 @@ THIRSTY = 25.0
 SUNLIGHT_FACTOR = {"sunny": 1.0, "cloudy": 0.35, "heatwave": 1.1}
 WEATHER_TEMPERATURE_OFFSET = {"sunny": 0.0, "cloudy": -1.0, "heatwave": 5.0}
 WINDOW_COOLING_C = 1.5
+
+
+class _ColdDraft(NamedTuple):
+    delta_c: float
+    expires_at: datetime
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
@@ -73,6 +79,8 @@ def fallback_assess(conditions: dict) -> dict:
     # Severe drought speeds up health loss without changing the comfort range.
     drought = max(0.0, THIRSTY - conditions["soil_moisture"]) / THIRSTY
     health_per_hour = (target - 50) / 50 * 20 - 10 * drought
+    if drought:
+        health_per_hour = min(health_per_hour, -22 * drought)
     return {"mood_target": target, "health_per_hour": health_per_hour, "notices": notices}
 
 
@@ -89,7 +97,7 @@ class PlantModel:
         self.alive, self.window_open = True, False
         self.weather, self.pests = "sunny", None
         self.stuffiness = 0.0
-        self._draft: tuple[float, datetime] | None = None
+        self._draft: _ColdDraft | None = None
         self._environment()
 
     # --- the interface ---------------------------------------------------
@@ -120,6 +128,39 @@ class PlantModel:
         return []
 
     def tick(self, sim_dt_seconds: float) -> list[dict]:
+        """Advance the requested time while resolving short drafts on long ticks."""
+        if not isfinite(sim_dt_seconds) or sim_dt_seconds < 0:
+            raise ValueError("Tick duration must be finite and non-negative.")
+        end_time = self.sim_time + timedelta(seconds=sim_dt_seconds)
+        happened = []
+        while self.sim_time < end_time:
+            remaining = (end_time - self.sim_time).total_seconds()
+            step = min(remaining, DEFAULT_TIME_SCALE)
+            happened += self._step(step)
+        return happened
+
+    def point(self) -> dict:
+        return {
+            "time": self.sim_time.isoformat(),
+            "soil_moisture": round(self.soil, 2),
+            "light": round(self.light, 1),
+            "air_temperature": round(self.temperature, 2),
+            "air_humidity": round(self.humidity, 2),
+            **self._plant_metrics(),
+        }
+
+    def state(self) -> dict:
+        return {
+            **self._plant_metrics(),
+            "alive": self.alive,
+            "window_open": self.window_open,
+            "weather": self.weather,
+            "pests": self.pests,
+        }
+
+    # --- internals ------------------------------------------------------
+
+    def _step(self, sim_dt_seconds: float) -> list[dict]:
         hours = sim_dt_seconds / 3600
         self.sim_time += timedelta(seconds=sim_dt_seconds)
         happened = self._random_events(sim_dt_seconds)
@@ -139,30 +180,12 @@ class PlantModel:
                 happened.append(self._event("death", "automation", "Geralt has died"))
         return happened
 
-    def point(self) -> dict:
-        return {
-            "time": self.sim_time.isoformat(),
-            "soil_moisture": round(self.soil, 2),
-            "light": round(self.light, 1),
-            "air_temperature": round(self.temperature, 2),
-            "air_humidity": round(self.humidity, 2),
-            "mood": round(self.mood, 2),
-            "health": round(self.health, 2),
-            "toxicity": round(self.toxicity, 2),
-        }
-
-    def state(self) -> dict:
+    def _plant_metrics(self) -> dict[str, float]:
         return {
             "mood": round(self.mood, 2),
-            "health": round(self.health, 2),
+            "health": max(0.01, round(self.health, 2)) if self.alive else 0.0,
             "toxicity": round(self.toxicity, 2),
-            "alive": self.alive,
-            "window_open": self.window_open,
-            "weather": self.weather,
-            "pests": self.pests,
         }
-
-    # --- internals ------------------------------------------------------
 
     def _event(self, kind: str, source: str, detail: str) -> dict:
         return {"time": self.sim_time.isoformat(), "kind": kind, "source": source, "detail": detail}
@@ -184,7 +207,7 @@ class PlantModel:
         temperature = 19.0 + 4.0 * daylight + self.stuffiness
         temperature += WEATHER_TEMPERATURE_OFFSET[self.weather]
         if self._draft is not None:
-            temperature += self._draft[0]
+            temperature += self._draft.delta_c
         happened = self._auto_window(temperature)
         if self.window_open:
             temperature -= WINDOW_COOLING_C
@@ -195,9 +218,10 @@ class PlantModel:
     def _auto_window(self, closed_room_temperature: float) -> list[dict]:
         if not self.toggles["auto_window"]:
             return []
-        if not self.window_open and (closed_room_temperature > 24 or self.stuffiness >= 3):
+        hot = closed_room_temperature > 24
+        if not self.window_open and (hot or self.stuffiness >= 3):
             self.window_open = True
-            detail = "Too warm: Aard" if closed_room_temperature > 24 else "Stuffy room: Aard"
+            detail = "Too warm: Aard" if hot else "Stuffy room: Aard"
             return [self._event("window_open", "automation", detail)]
         if (
             self.window_open
@@ -209,10 +233,12 @@ class PlantModel:
         return []
 
     def _random_events(self, sim_dt_seconds: float) -> list[dict]:
-        if self._draft is not None and self.sim_time >= self._draft[1]:
+        if self._draft is not None and self.sim_time >= self._draft.expires_at:
             self._draft = None
+        timestamp = self.sim_time.isoformat()
         room_state = {
             **self.state(),
+            "sim_time": timestamp,
             "weather_age_s": (self.sim_time - self._weather_since).total_seconds(),
             "draft_active": self._draft is not None,
         }
@@ -223,7 +249,7 @@ class PlantModel:
             return []
         happened = []
         for event in rolled:
-            event = {**event, "time": self.sim_time.isoformat(), "source": "random"}
+            event = {**event, "time": timestamp, "source": "random"}
             effect = event.get("effect") or {}
             if "weather" in effect:
                 self.weather = effect["weather"]
@@ -231,8 +257,9 @@ class PlantModel:
             if "pests" in effect:
                 self.pests = effect["pests"]
             if effect.get("metric") == "air_temperature":
-                until = self.sim_time + timedelta(seconds=effect["duration_s"])
-                self._draft = (effect["delta"], until)
+                duration = effect.get("duration_s", events.DRAFT_DURATION_SECONDS)
+                until = self.sim_time + timedelta(seconds=duration)
+                self._draft = _ColdDraft(float(effect.get("delta", 0.0)), until)
             happened.append(event)
         return happened
 

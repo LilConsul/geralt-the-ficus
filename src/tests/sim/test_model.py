@@ -123,8 +123,39 @@ def test_cold_draft_temporarily_cools_the_room():
     assert model.point()["air_temperature"] == pytest.approx(temperature_before, abs=1)
 
 
+def test_long_tick_simulates_the_whole_draft_at_normal_resolution():
+    long_tick = PlantModel(seed=2, sim_start=MIDNIGHT)
+    normal_ticks = PlantModel(seed=2, sim_start=MIDNIGHT)
+
+    expected_events = _run(normal_ticks, 1)
+    assert any(event["kind"] == "anomaly" for event in expected_events)
+    assert long_tick.tick(3600) == expected_events
+    assert long_tick.point() == normal_ticks.point()
+
+
+def test_living_geralt_has_positive_health_in_the_snapshot(monkeypatch):
+    monkeypatch.setattr(
+        health, "assess", lambda c: {"mood_target": 50.0, "health_per_hour": -89.999, "notices": []}
+    )
+    model = PlantModel(seed=2, sim_start=MIDNIGHT)
+
+    _run(model, 1)
+    assert model.state()["alive"] is True
+    assert model.state()["health"] == model.point()["health"] > 0
+
+    assert any(event["kind"] == "death" for event in model.tick(TICK))
+    assert model.state()["alive"] is False
+    assert model.state()["health"] == model.point()["health"] == 0
+
+
 @pytest.mark.parametrize(("start_hour", "seed"), [(0, 2), (6, 4), (12, 6), (18, 3)])
-def test_care_off_kills_geralt_in_three_to_five_real_minutes(start_hour, seed):
+def test_fallback_care_off_kills_geralt_in_three_to_five_real_minutes(
+    start_hour, seed, monkeypatch
+):
+    def unimplemented(conditions):
+        raise NotImplementedError
+
+    monkeypatch.setattr(health, "assess", unimplemented)
     start = MIDNIGHT + timedelta(hours=start_hour)
     model = PlantModel(seed=seed, sim_start=start)
     for toggle in list(model.toggles):
@@ -366,3 +397,23 @@ def test_random_events_cannot_fake_their_time_or_source(monkeypatch):
     [event] = [e for e in model.tick(120) if e["kind"] == "weather"]
     assert event["source"] == "random"
     assert event["time"] == model.sim_time.isoformat()
+
+
+def test_cold_draft_without_a_duration_uses_the_default(monkeypatch):
+    monkeypatch.setattr(
+        events,
+        "roll_events",
+        lambda rng, state, dt: [
+            {
+                "kind": "anomaly",
+                "detail": "A cold draft dropped the room temperature",
+                "effect": {"metric": "air_temperature", "delta": -4.0},
+            }
+        ],
+    )
+    model = PlantModel(seed=2, sim_start=MIDNIGHT)
+    before = model.point()["air_temperature"]
+
+    [draft] = model.tick(TICK)
+    assert draft["kind"] == "anomaly"
+    assert model.point()["air_temperature"] < before - 3
