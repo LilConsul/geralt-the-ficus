@@ -293,7 +293,7 @@ caption. *(Softened 2026-12-07: the real mood photos already show the decay, and
 the stronger effects made the dead photo too small and dark to read.)*
 
 Comfort ranges (used by the model, analytics and charts; one shared constant):
-soil 40–70 %, air temperature 18–24 °C, air humidity 40–60 %,
+soil 40–70 %, air temperature 18–27 °C, air humidity 40–80 %,
 daytime light ≥ 5 000 lux.
 
 ## 7. Persona: lines
