@@ -41,11 +41,11 @@ def test_eligible_weather_pests_and_draft_can_roll_together():
 
 
 def test_weather_with_no_elapsed_age_cannot_change():
-    state = {"weather": "sunny", "pests": None, "alive": False, "sim_time": SIM_TIME}
+    state = {"weather": "sunny", "pests": None, "alive": False}
 
     [draft] = roll_events(FixedRoll(), state, 120)
     assert draft["kind"] == "anomaly"
-    assert draft["time"] == SIM_TIME
+    assert "time" not in draft
 
 
 def test_pests_and_drafts_do_not_stack():

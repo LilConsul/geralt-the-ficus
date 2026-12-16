@@ -7,7 +7,7 @@ from math import exp, isfinite, pi, sin
 from typing import NamedTuple
 
 from geralt.analysis import health
-from geralt.core.contract import COMFORT
+from geralt.core.contract import COMFORT, METRICS
 from geralt.sim import events
 
 MAX_STEP_SECONDS = 120
@@ -25,8 +25,8 @@ INITIAL_PEST_PRESSURE = 0.1
 MAX_PEST_PRESSURE = 0.5
 
 
-class _ColdDraft(NamedTuple):
-    delta_c: float
+class _Anomaly(NamedTuple):
+    delta: float
     expires_at: datetime
 
 
@@ -84,7 +84,8 @@ def fallback_assess(conditions: dict) -> dict:
     if conditions["soil_moisture"] < THIRSTY:
         target -= 25
     wet_limit = COMFORT["soil_moisture"][1]
-    target -= 50 * max(0.0, conditions["soil_moisture"] - wet_limit) / (100 - wet_limit)
+    if wet_limit is not None and conditions["soil_moisture"] > wet_limit:
+        target -= 50 * (conditions["soil_moisture"] - wet_limit) / (100 - wet_limit)
     target = _clamp(target)
     # Severe drought speeds up health loss without changing the comfort range.
     drought = max(0.0, THIRSTY - conditions["soil_moisture"]) / THIRSTY
@@ -108,7 +109,7 @@ class PlantModel:
         self.weather, self.pests = "sunny", None
         self._pest_pressure = 0.0
         self.stuffiness = 0.0
-        self._draft: _ColdDraft | None = None
+        self._anomalies: dict[str, _Anomaly] = {}
         self._environment(0.0)
 
     # --- the interface ---------------------------------------------------
@@ -140,24 +141,27 @@ class PlantModel:
         return []
 
     def tick(self, sim_dt_seconds: float) -> list[dict]:
-        """Advance the requested time while resolving short drafts on long ticks."""
+        """Advance the simulated clock, stepping at each active anomaly's end."""
         if not isfinite(sim_dt_seconds) or sim_dt_seconds < 0:
             raise ValueError("Tick duration must be finite and non-negative.")
         end_time = self.sim_time + timedelta(seconds=sim_dt_seconds)
         happened = []
         while self.sim_time < end_time:
-            remaining = (end_time - self.sim_time).total_seconds()
-            step = min(remaining, MAX_STEP_SECONDS)
-            happened += self._step(step)
+            next_expiry = min(
+                (effect.expires_at for effect in self._anomalies.values()), default=end_time
+            )
+            remaining = (min(end_time, next_expiry) - self.sim_time).total_seconds()
+            happened += self._step(min(remaining, MAX_STEP_SECONDS))
         return happened
 
     def point(self) -> dict:
+        readings = self._sensor_readings()
         return {
             "time": self.sim_time.isoformat(),
-            "soil_moisture": round(self.soil, 2),
-            "light": round(self.light, 1),
-            "air_temperature": round(self.temperature, 2),
-            "air_humidity": round(self.humidity, 2),
+            **{
+                metric: round(value, 1 if metric == "light" else 2)
+                for metric, value in readings.items()
+            },
             **self._plant_metrics(),
         }
 
@@ -174,8 +178,9 @@ class PlantModel:
 
     def _step(self, sim_dt_seconds: float) -> list[dict]:
         hours = sim_dt_seconds / 3600
+        draft_active = "air_temperature" in self._anomalies
         self.sim_time += timedelta(seconds=sim_dt_seconds)
-        happened = self._random_events(sim_dt_seconds)
+        happened = []
         self.soil = _clamp(self.soil - (8 + 0.5 * max(0.0, self.temperature - 21)) * hours)
         if self.toggles["auto_water"] and self.alive and self.soil < THIRSTY:
             self.soil = _clamp(self.soil + 40)
@@ -195,13 +200,22 @@ class PlantModel:
             if self.health <= 0:
                 self.alive, self.mood = False, 0.0
                 happened.append(self._event("death", "automation", "Geralt has died"))
+        self._anomalies = {
+            metric: effect
+            for metric, effect in self._anomalies.items()
+            if effect.expires_at > self.sim_time
+        }
+        happened += self._random_events(sim_dt_seconds, draft_active)
         return happened
 
     def _plant_metrics(self) -> dict[str, float]:
+        # Anomalies in mood and health change the readings for their duration.
+        mood = _clamp(self.mood + self._anomaly_delta("mood"))
+        health_reading = _clamp(self.health + self._anomaly_delta("health"), low=0.01)
         return {
-            "mood": round(self.mood, 2),
-            "health": max(0.01, round(self.health, 2)) if self.alive else 0.0,
-            "toxicity": round(self.toxicity, 2),
+            "mood": round(mood, 2) if self.alive else 0.0,
+            "health": round(health_reading, 2) if self.alive else 0.0,
+            "toxicity": round(self._toxicity_reading(), 2),
         }
 
     def _event(self, kind: str, source: str, detail: str) -> dict:
@@ -224,8 +238,7 @@ class PlantModel:
             self.stuffiness = min(8.0, self.stuffiness + 0.8 * hours)
         temperature = 19.0 + 4.0 * daylight + self.stuffiness
         temperature += WEATHER_TEMPERATURE_OFFSET[self.weather]
-        if self._draft is not None:
-            temperature += self._draft.delta_c
+        temperature += self._anomaly_delta("air_temperature")
         happened = self._auto_window(temperature)
         if self.window_open:
             temperature -= WINDOW_COOLING_C
@@ -244,7 +257,7 @@ class PlantModel:
         outside = OUTDOOR_HUMIDITY[self.weather]
         exchange = 0.7 if self.window_open else 0.25
         indoor = 54.0 + 0.18 * self.soil - 1.2 * (self.temperature - 19.0)
-        return _clamp(indoor + (outside - indoor) * exchange)
+        return _clamp(indoor + (outside - indoor) * exchange + self._anomaly_delta("air_humidity"))
 
     def _auto_window(self, closed_room_temperature: float) -> list[dict]:
         if not self.toggles["auto_window"]:
@@ -263,17 +276,14 @@ class PlantModel:
             return [self._event("window_close", "automation", "Cool and aired out")]
         return []
 
-    def _random_events(self, sim_dt_seconds: float) -> list[dict]:
-        if self._draft is not None and self.sim_time >= self._draft.expires_at:
-            self._draft = None
+    def _random_events(self, sim_dt_seconds: float, draft_active: bool) -> list[dict]:
         timestamp = self.sim_time.isoformat()
         room_state = {
             **self.state(),
             "air_temperature": self.temperature,
             "air_humidity": self.humidity,
-            "sim_time": timestamp,
             "weather_age_s": (self.sim_time - self._weather_since).total_seconds(),
-            "draft_active": self._draft is not None,
+            "draft_active": draft_active,
         }
         try:
             rolled = events.roll_events(self._event_rng, room_state, sim_dt_seconds)
@@ -290,20 +300,46 @@ class PlantModel:
             if "pests" in effect:
                 self.pests = effect["pests"]
                 self._pest_pressure = INITIAL_PEST_PRESSURE if self.pests else 0.0
-            if effect.get("metric") == "air_temperature":
-                duration = effect.get("duration_s", events.DRAFT_DURATION_SECONDS)
-                until = self.sim_time + timedelta(seconds=duration)
-                self._draft = _ColdDraft(float(effect.get("delta", 0.0)), until)
+            if event["kind"] == "anomaly":
+                self._apply_anomaly(effect)
             happened.append(event)
         return happened
 
-    def _assess(self) -> dict:
-        conditions = {
-            "soil_moisture": self.soil,
-            "light": self.light,
+    def _apply_anomaly(self, effect: dict) -> None:
+        metric = effect.get("metric")
+        if metric not in METRICS:
+            print(f"[model] unknown anomaly metric: {metric!r}", file=sys.stderr)
+            return
+        try:
+            delta = float(effect["delta"])
+            duration = float(effect.get("duration_s", events.DRAFT_DURATION_SECONDS))
+            expires_at = self.sim_time + timedelta(seconds=duration)
+            if not isfinite(delta) or expires_at <= self.sim_time:
+                raise ValueError("Anomalies need a finite delta and a positive duration.")
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            print(f"[model] invalid anomaly effect: {error}", file=sys.stderr)
+            return
+        self._anomalies[metric] = _Anomaly(delta, expires_at)
+
+    def _anomaly_delta(self, metric: str) -> float:
+        anomaly = self._anomalies.get(metric)
+        return anomaly.delta if anomaly else 0.0
+
+    def _sensor_readings(self) -> dict[str, float]:
+        return {
+            "soil_moisture": _clamp(self.soil + self._anomaly_delta("soil_moisture")),
+            "light": max(0.0, self.light + self._anomaly_delta("light")),
             "air_temperature": self.temperature,
             "air_humidity": self.humidity,
-            "toxicity": self.toxicity,
+        }
+
+    def _toxicity_reading(self) -> float:
+        return _clamp(self.toxicity + self._anomaly_delta("toxicity"))
+
+    def _assess(self) -> dict:
+        conditions = {
+            **self._sensor_readings(),
+            "toxicity": self._toxicity_reading(),
             "pests": self.pests,
             "pest_pressure": self._pest_pressure,
             "daytime": int(self._hour()) in LAMP_HOURS,

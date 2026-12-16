@@ -119,6 +119,8 @@ def test_cold_draft_temporarily_cools_the_room():
     else:
         pytest.fail("No cold draft occurred")
 
+    assert model.point()["air_temperature"] >= temperature_before
+    model.tick(TICK)
     first_temperature = model.point()["air_temperature"]
     assert temperature_before - 1 < first_temperature < temperature_before
     _run(model, 4 * TICK / 3600)
@@ -471,6 +473,8 @@ def test_cold_draft_without_a_duration_uses_the_default(monkeypatch):
 
     [draft] = model.tick(TICK)
     assert draft["kind"] == "anomaly"
+    assert model.point()["air_temperature"] >= before
+    model.tick(TICK)
     first_temperature = model.point()["air_temperature"]
     assert before - 1 < first_temperature < before
     _run(model, 4 * TICK / 3600)
@@ -478,3 +482,79 @@ def test_cold_draft_without_a_duration_uses_the_default(monkeypatch):
     assert coldest < first_temperature
     model.tick(TICK)
     assert coldest < model.point()["air_temperature"] < before
+
+
+@pytest.mark.parametrize(
+    ("metric", "delta"),
+    [
+        ("light", 400.0),
+        ("soil_moisture", -10.0),
+        ("mood", -10.0),
+        ("health", -10.0),
+        ("toxicity", 10.0),
+    ],
+)
+def test_anomaly_temporarily_offsets_its_reading(metric, delta, monkeypatch):
+    baseline = PlantModel(seed=2, sim_start=MIDNIGHT)
+    model = PlantModel(seed=2, sim_start=MIDNIGHT)
+    monkeypatch.setattr(events, "roll_events", lambda *_: [])
+    baseline.tick(TICK)
+
+    rolls = iter(
+        [[{"kind": "anomaly", "detail": metric, "effect": {"metric": metric, "delta": delta}}]]
+    )
+    monkeypatch.setattr(events, "roll_events", lambda *_: next(rolls, []))
+    model.tick(TICK)
+    assert model.point()[metric] == pytest.approx(baseline.point()[metric] + delta)
+    validate_geralt_snapshot(_snapshot(model))
+
+    for plant in (baseline, model):
+        plant.tick(events.DRAFT_DURATION_SECONDS)
+    assert model.point()[metric] == baseline.point()[metric]
+
+
+def test_overlapping_anomalies_apply_and_expire_independently(monkeypatch):
+    initial_events = [
+        {
+            "kind": "anomaly",
+            "detail": metric,
+            "effect": {"metric": metric, "delta": -20.0, "duration_s": duration},
+        }
+        for metric, duration in (("air_humidity", 450), ("soil_moisture", 90))
+    ]
+    monkeypatch.setattr(events, "roll_events", lambda *_: [])
+    baseline = PlantModel(sim_start=MIDNIGHT)
+    baseline.tick(TICK + 450)
+    rolls = iter((initial_events,))
+    monkeypatch.setattr(events, "roll_events", lambda *_: next(rolls, []))
+    model = PlantModel(sim_start=MIDNIGHT)
+    model.tick(TICK)
+    assert model.point()["soil_moisture"] < 35
+
+    model.tick(90)
+    assert model.point()["soil_moisture"] > 50
+    assert model.point()["air_humidity"] < baseline.point()["air_humidity"]
+    model.tick(360)
+    dry = model.point()["air_humidity"]
+    assert dry < baseline.point()["air_humidity"]
+    model.tick(TICK)
+    assert model.point()["air_humidity"] > dry
+
+
+def test_light_anomalies_feed_the_health_rules(monkeypatch):
+    def dark_at_noon(rng, state, dt):
+        return [
+            {
+                "kind": "anomaly",
+                "detail": "Temporary blackout",
+                "effect": {"metric": "light", "delta": -50_000, "duration_s": 600},
+            }
+        ]
+
+    monkeypatch.setattr(events, "roll_events", dark_at_noon)
+    model = PlantModel(sim_start=MIDNIGHT + timedelta(hours=12))
+    model.tick(TICK)
+    assert model.point()["light"] == 0
+    before = model.health
+    model.tick(TICK)
+    assert model.health < before

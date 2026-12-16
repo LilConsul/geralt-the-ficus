@@ -30,16 +30,17 @@ def pest_suitability(pest: str, temperature: float, humidity: float) -> float:
 
 
 def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[dict]:
-    """Roll events without mutating state.
+    """Roll events without mutating state. The model stamps them with its clock.
 
-    For a positive tick, state includes `sim_time`, the current ISO simulated
-    timestamp. If omitted, `weather_age_s` starts at zero and `draft_active`
-    defaults to false.
+    Standalone callers can supply `sim_time` to stamp the results. Weather age,
+    draft state and room readings are optional.
     """
     if sim_dt_seconds <= 0:
         return []
 
-    stamp = {"source": "random", "time": state["sim_time"]}
+    stamp = {"source": "random"}
+    if "sim_time" in state:
+        stamp["time"] = state["sim_time"]
     rolled = []
     weather_age = state.get("weather_age_s", 0.0)
     eligible_seconds = min(sim_dt_seconds, max(0.0, weather_age - MIN_WEATHER_SECONDS))
