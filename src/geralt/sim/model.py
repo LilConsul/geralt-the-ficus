@@ -22,7 +22,8 @@ WEATHER_TEMPERATURE_OFFSET = {"sunny": 0.0, "cloudy": -1.0, "heatwave": 5.0}
 OUTDOOR_HUMIDITY = {"sunny": 56.0, "cloudy": 70.0, "heatwave": 38.0}
 WINDOW_COOLING_C = 2.5
 INITIAL_PEST_PRESSURE = 0.1
-MAX_PEST_PRESSURE = 0.5
+# Regular care can offset the damage from an established infestation.
+MAX_PEST_PRESSURE = 0.3
 
 
 class _Anomaly(NamedTuple):
@@ -75,7 +76,7 @@ def fallback_assess(conditions: dict) -> dict:
                 "metric": "pests",
                 "value": None,
                 "ideal": "none",
-                "severity": "bad" if pressure >= MAX_PEST_PRESSURE else "warn",
+                "severity": "bad" if pressure >= 0.5 else "warn",
                 "text": f"{conditions['pests']} on the leaves.",
             }
         )

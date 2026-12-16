@@ -207,6 +207,16 @@ def test_care_on_keeps_him_alive(seed):
     assert any(e["kind"] == "water" and e["source"] == "automation" for e in happened)
 
 
+def test_regular_care_sustains_geralt_for_a_week_with_untreated_pests():
+    model = PlantModel(seed=2, sim_start=MIDNIGHT)
+    happened = _run(model, 7 * 24)
+
+    assert any(event["kind"] == "pests_appeared" for event in happened)
+    assert model.state()["pests"] is not None
+    assert model.state()["alive"] is True
+    assert model.state()["health"] > 50
+
+
 @pytest.mark.parametrize(("start_hour", "seed"), [(0, 2), (6, 4), (12, 6), (18, 3)])
 def test_real_health_care_off_kills_geralt_in_three_to_five_real_minutes(start_hour, seed):
     start = MIDNIGHT + timedelta(hours=start_hour)
