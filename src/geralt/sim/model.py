@@ -13,10 +13,16 @@ from geralt.sim import events
 MAX_STEP_SECONDS = 120
 LAMP_HOURS = range(7, 20)
 MOOD_TIME_CONSTANT_S = 1200.0  # mood covers ~63 % of the gap to its target in 20 sim minutes
+TEMPERATURE_TIME_CONSTANT_S = 15 * 60
+HUMIDITY_TIME_CONSTANT_S = 30 * 60
 THIRSTY = 25.0
+GROW_LAMP_LUX = 5000.0
 SUNLIGHT_FACTOR = {"sunny": 1.0, "cloudy": 0.35, "heatwave": 1.1}
 WEATHER_TEMPERATURE_OFFSET = {"sunny": 0.0, "cloudy": -1.0, "heatwave": 5.0}
-WINDOW_COOLING_C = 1.5
+OUTDOOR_HUMIDITY = {"sunny": 56.0, "cloudy": 70.0, "heatwave": 38.0}
+WINDOW_COOLING_C = 2.5
+INITIAL_PEST_PRESSURE = 0.1
+MAX_PEST_PRESSURE = 0.5
 
 
 class _ColdDraft(NamedTuple):
@@ -62,13 +68,14 @@ def fallback_assess(conditions: dict) -> dict:
         )
     target = 100.0 * inside / len(metrics)
     if conditions["pests"]:
-        target -= 25
+        pressure = conditions.get("pest_pressure", 1.0)
+        target -= 25 * pressure
         notices.append(
             {
                 "metric": "pests",
                 "value": None,
                 "ideal": "none",
-                "severity": "bad",
+                "severity": "bad" if pressure >= MAX_PEST_PRESSURE else "warn",
                 "text": f"{conditions['pests']} on the leaves.",
             }
         )
@@ -76,6 +83,8 @@ def fallback_assess(conditions: dict) -> dict:
         target -= conditions["toxicity"] - 60
     if conditions["soil_moisture"] < THIRSTY:
         target -= 25
+    wet_limit = COMFORT["soil_moisture"][1]
+    target -= 50 * max(0.0, conditions["soil_moisture"] - wet_limit) / (100 - wet_limit)
     target = _clamp(target)
     # Severe drought speeds up health loss without changing the comfort range.
     drought = max(0.0, THIRSTY - conditions["soil_moisture"]) / THIRSTY
@@ -97,9 +106,10 @@ class PlantModel:
         self.soil, self.mood, self.health, self.toxicity = 55.0, 75.0, 90.0, 0.0
         self.alive, self.window_open = True, False
         self.weather, self.pests = "sunny", None
+        self._pest_pressure = 0.0
         self.stuffiness = 0.0
         self._draft: _ColdDraft | None = None
-        self._environment()
+        self._environment(0.0)
 
     # --- the interface ---------------------------------------------------
 
@@ -125,6 +135,7 @@ class PlantModel:
             return [self._event("fertilize", "user", "Swallow potion")]
         if action == "banish_pests" and self.pests:
             self.pests = None
+            self._pest_pressure = 0.0
             return [self._event("pests_banished", "user", "Pests banished")]
         return []
 
@@ -165,13 +176,18 @@ class PlantModel:
         hours = sim_dt_seconds / 3600
         self.sim_time += timedelta(seconds=sim_dt_seconds)
         happened = self._random_events(sim_dt_seconds)
-        happened += self._environment(hours)
         self.soil = _clamp(self.soil - (8 + 0.5 * max(0.0, self.temperature - 21)) * hours)
         if self.toggles["auto_water"] and self.alive and self.soil < THIRSTY:
             self.soil = _clamp(self.soil + 40)
             happened.append(self._event("water", "automation", "Soil below 25%: auto-watered"))
+        happened += self._environment(sim_dt_seconds)
         self.toxicity = _clamp(self.toxicity - 2.5 * hours)
         if self.alive:
+            if self.pests:
+                suitability = events.pest_suitability(self.pests, self.temperature, self.humidity)
+                self._pest_pressure = min(
+                    MAX_PEST_PRESSURE, self._pest_pressure + (0.02 + 0.1 * suitability) * hours
+                )
             reaction = self._assess()
             pull = 1 - exp(-sim_dt_seconds / MOOD_TIME_CONSTANT_S)
             self.mood = _clamp(self.mood + (reaction["mood_target"] - self.mood) * pull)
@@ -194,11 +210,12 @@ class PlantModel:
     def _hour(self) -> float:
         return self.sim_time.hour + self.sim_time.minute / 60 + self.sim_time.second / 3600
 
-    def _environment(self, hours: float = 0.0) -> list[dict]:
+    def _environment(self, seconds: float) -> list[dict]:
+        hours = seconds / 3600
         hour = self._hour()
         daylight = sin(pi * (hour - 6) / 14) if 6 < hour < 20 else 0.0
         sun = daylight * 12000 * SUNLIGHT_FACTOR[self.weather]
-        lamp = 1500.0 if self.toggles["grow_lamp"] and int(hour) in LAMP_HOURS else 0.0
+        lamp = GROW_LAMP_LUX if self.toggles["grow_lamp"] and int(hour) in LAMP_HOURS else 0.0
         noise = self.rng.gauss(0, 120) if sun + lamp > 0 else 0.0
         self.light = max(0.0, sun + lamp + noise)
         if self.window_open:
@@ -212,9 +229,22 @@ class PlantModel:
         happened = self._auto_window(temperature)
         if self.window_open:
             temperature -= WINDOW_COOLING_C
-        self.temperature = temperature + self.rng.gauss(0, 0.15)
-        self.humidity = _clamp(56.0 - 2.2 * (self.temperature - 19.0) + self.rng.gauss(0, 0.6))
+        if seconds == 0:
+            self.temperature = temperature
+            self.humidity = self._humidity_target()
+        else:
+            temperature_response = 1 - exp(-seconds / TEMPERATURE_TIME_CONSTANT_S)
+            self.temperature += (temperature - self.temperature) * temperature_response
+            humidity_response = 1 - exp(-seconds / HUMIDITY_TIME_CONSTANT_S)
+            self.humidity += (self._humidity_target() - self.humidity) * humidity_response
         return happened
+
+    def _humidity_target(self) -> float:
+        # Soil evaporation adds moisture. Ventilation brings the room closer to outdoor air.
+        outside = OUTDOOR_HUMIDITY[self.weather]
+        exchange = 0.7 if self.window_open else 0.25
+        indoor = 54.0 + 0.18 * self.soil - 1.2 * (self.temperature - 19.0)
+        return _clamp(indoor + (outside - indoor) * exchange)
 
     def _auto_window(self, closed_room_temperature: float) -> list[dict]:
         if not self.toggles["auto_window"]:
@@ -239,6 +269,8 @@ class PlantModel:
         timestamp = self.sim_time.isoformat()
         room_state = {
             **self.state(),
+            "air_temperature": self.temperature,
+            "air_humidity": self.humidity,
             "sim_time": timestamp,
             "weather_age_s": (self.sim_time - self._weather_since).total_seconds(),
             "draft_active": self._draft is not None,
@@ -257,6 +289,7 @@ class PlantModel:
                 self._weather_since = self.sim_time
             if "pests" in effect:
                 self.pests = effect["pests"]
+                self._pest_pressure = INITIAL_PEST_PRESSURE if self.pests else 0.0
             if effect.get("metric") == "air_temperature":
                 duration = effect.get("duration_s", events.DRAFT_DURATION_SECONDS)
                 until = self.sim_time + timedelta(seconds=duration)
@@ -272,6 +305,7 @@ class PlantModel:
             "air_humidity": self.humidity,
             "toxicity": self.toxicity,
             "pests": self.pests,
+            "pest_pressure": self._pest_pressure,
             "daytime": int(self._hour()) in LAMP_HOURS,
         }
         try:

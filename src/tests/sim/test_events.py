@@ -77,3 +77,13 @@ def test_longer_steps_give_drafts_more_chances_to_occur():
 
     assert roll_events(FixedRoll(0.1), state, 120) == []
     assert [event["kind"] for event in roll_events(FixedRoll(0.1), state, 3600)] == ["anomaly"]
+
+
+def test_warm_dry_air_makes_spider_mites_more_likely():
+    state = {"weather": "sunny", "pests": None, "draft_active": True, "sim_time": SIM_TIME}
+    mild = {**state, "air_temperature": 21.0, "air_humidity": 55.0}
+    warm_and_dry = {**state, "air_temperature": 30.0, "air_humidity": 35.0}
+
+    assert roll_events(FixedRoll(0.1), mild, 3600) == []
+    [infestation] = roll_events(FixedRoll(0.1), warm_and_dry, 3600)
+    assert infestation["effect"]["pests"] == "spider_mite"

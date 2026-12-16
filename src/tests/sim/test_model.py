@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from geralt.analysis import health
-from geralt.core.contract import UNITS, validate_geralt_snapshot
+from geralt.core.contract import DEFAULT_TIME_SCALE, UNITS, validate_geralt_snapshot
 from geralt.sim import events
 from geralt.sim.model import PlantModel, fallback_assess
 
@@ -100,8 +100,11 @@ def test_auto_window_airs_out_a_stuffy_room_even_when_it_is_cool():
 
     assert closed.state()["window_open"] is False
     assert closed.point()["air_temperature"] < 24
-    assert vented.point()["air_temperature"] < closed.point()["air_temperature"]
-    assert vented.point()["air_humidity"] > closed.point()["air_humidity"]
+    first_cooling = closed.point()["air_temperature"] - vented.point()["air_temperature"]
+    assert 0 < first_cooling < 1
+    _run(vented, 0.5)
+    _run(closed, 0.5)
+    assert closed.point()["air_temperature"] - vented.point()["air_temperature"] > first_cooling
     assert any(event["kind"] == "window_close" for event in _run(vented, 1.5))
     assert vented.state()["window_open"] is False
 
@@ -116,11 +119,37 @@ def test_cold_draft_temporarily_cools_the_room():
     else:
         pytest.fail("No cold draft occurred")
 
-    assert model.point()["air_temperature"] < temperature_before - 3
+    first_temperature = model.point()["air_temperature"]
+    assert temperature_before - 1 < first_temperature < temperature_before
     _run(model, 4 * TICK / 3600)
-    assert model.point()["air_temperature"] < temperature_before - 3
+    coldest = model.point()["air_temperature"]
+    assert coldest < first_temperature
     model.tick(TICK)
-    assert model.point()["air_temperature"] == pytest.approx(temperature_before, abs=1)
+    assert coldest < model.point()["air_temperature"] < temperature_before
+
+
+def test_humidity_responds_to_watering_weather_and_ventilation(monkeypatch):
+    monkeypatch.setattr(events, "roll_events", lambda *_: [])
+    weather_differences = []
+    for window_open in (False, True):
+        baseline = PlantModel(sim_start=MIDNIGHT)
+        watered = PlantModel(sim_start=MIDNIGHT)
+        cloudy = PlantModel(sim_start=MIDNIGHT)
+        for model in (baseline, watered, cloudy):
+            model.window_open = window_open
+            model.toggles["auto_window"] = False
+            model.toggles["auto_water"] = False
+
+        watered.apply(_cmd("water_now"))
+        cloudy.weather = "cloudy"
+        for model in (baseline, watered, cloudy):
+            model.tick(TICK)
+
+        assert watered.humidity > baseline.humidity
+        weather_differences.append(cloudy.humidity - baseline.humidity)
+
+    closed, vented = weather_differences
+    assert vented > closed > 0
 
 
 def test_long_tick_simulates_the_whole_draft_at_normal_resolution():
@@ -168,12 +197,24 @@ def test_fallback_care_off_kills_geralt_in_three_to_five_real_minutes(
     assert model.state()["alive"] is False
 
 
-def test_care_on_keeps_him_alive():
-    model = PlantModel(seed=5, sim_start=MIDNIGHT)
-    happened = _run(model, 24)
+@pytest.mark.parametrize("seed", range(40))
+def test_care_on_keeps_him_alive(seed):
+    model = PlantModel(seed=seed, sim_start=MIDNIGHT)
+    happened = _run(model, 48)
     assert model.state()["alive"] is True
-    assert model.state()["health"] > 50
     assert any(e["kind"] == "water" and e["source"] == "automation" for e in happened)
+
+
+@pytest.mark.parametrize(("start_hour", "seed"), [(0, 2), (6, 4), (12, 6), (18, 3)])
+def test_real_health_care_off_kills_geralt_in_three_to_five_real_minutes(start_hour, seed):
+    start = MIDNIGHT + timedelta(hours=start_hour)
+    model = PlantModel(seed=seed, sim_start=start)
+    for toggle in model.toggles:
+        model.apply(_cmd("set_toggle", toggle=toggle, enabled=False))
+
+    [death] = [event for event in _run(model, 12) if event["kind"] == "death"]
+    elapsed_sim_seconds = (datetime.fromisoformat(death["time"]) - start).total_seconds()
+    assert 180 <= elapsed_sim_seconds / DEFAULT_TIME_SCALE <= 300
 
 
 def test_auto_water_refills_dry_soil_on_the_tick_it_needs_water():
@@ -208,6 +249,22 @@ def test_commands_change_the_plant():
     fertilized_toxicity = model.state()["toxicity"]
     _run(model, 1)
     assert model.state()["toxicity"] < fertilized_toxicity
+
+
+@pytest.mark.parametrize("assess", [health.assess, fallback_assess])
+def test_repeated_watering_hurts_geralt(assess, monkeypatch):
+    monkeypatch.setattr(events, "roll_events", lambda *_: [])
+    monkeypatch.setattr(health, "assess", assess)
+    watered = PlantModel(sim_start=MIDNIGHT)
+    soaked = PlantModel(sim_start=MIDNIGHT)
+    watered.soil = soaked.soil = 25.0
+    watered.apply(_cmd("water_now"))
+    for _ in range(3):
+        soaked.apply(_cmd("water_now"))
+
+    watered.tick(1800)
+    soaked.tick(1800)
+    assert soaked.health < 90 < watered.health
 
 
 def test_pests_persist_until_banished():
@@ -414,8 +471,10 @@ def test_cold_draft_without_a_duration_uses_the_default(monkeypatch):
 
     [draft] = model.tick(TICK)
     assert draft["kind"] == "anomaly"
-    assert model.point()["air_temperature"] < before - 3
+    first_temperature = model.point()["air_temperature"]
+    assert before - 1 < first_temperature < before
     _run(model, 4 * TICK / 3600)
-    assert model.point()["air_temperature"] < before - 3
+    coldest = model.point()["air_temperature"]
+    assert coldest < first_temperature
     model.tick(TICK)
-    assert model.point()["air_temperature"] == pytest.approx(before, abs=1)
+    assert coldest < model.point()["air_temperature"] < before

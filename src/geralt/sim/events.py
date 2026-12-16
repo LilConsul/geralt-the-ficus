@@ -18,6 +18,17 @@ def _occurs(rng: random.Random, seconds: float, mean_hours: float) -> bool:
     return rng.random() < -expm1(-seconds / (mean_hours * 3600))
 
 
+def pest_suitability(pest: str, temperature: float, humidity: float) -> float:
+    """Relative pressure from pests that favor warm, dry or mild, humid air."""
+    if pest == "spider_mite":
+        warmth = min(1.0, max(0.0, (temperature - 22.0) / 8.0))
+        dryness = min(1.0, max(0.0, (55.0 - humidity) / 20.0))
+        return warmth * dryness
+    mildness = max(0.0, 1.0 - abs(temperature - 21.0) / 8.0)
+    dampness = min(1.0, max(0.0, (humidity - 55.0) / 20.0))
+    return mildness * dampness
+
+
 def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[dict]:
     """Roll events without mutating state.
 
@@ -44,20 +55,21 @@ def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[
             }
         )
 
-    if (
-        state.get("alive", True)
-        and state["pests"] is None
-        and _occurs(rng, sim_dt_seconds, PEST_MEAN_HOURS)
-    ):
-        pest = rng.choice(PESTS)
-        rolled.append(
-            {
-                "kind": "pests_appeared",
-                **stamp,
-                "detail": f"{pest.replace('_', ' ').capitalize()} on the leaves",
-                "effect": {"pests": pest},
-            }
-        )
+    if state.get("alive", True) and state["pests"] is None:
+        temperature = state.get("air_temperature", 21.0)
+        humidity = state.get("air_humidity", 55.0)
+        rates = [1.0 + 4.0 * pest_suitability(pest, temperature, humidity) for pest in PESTS]
+        mean_hours = PEST_MEAN_HOURS * len(PESTS) / sum(rates)
+        if _occurs(rng, sim_dt_seconds, mean_hours):
+            [pest] = rng.choices(PESTS, weights=rates)
+            rolled.append(
+                {
+                    "kind": "pests_appeared",
+                    **stamp,
+                    "detail": f"{pest.replace('_', ' ').capitalize()} on the leaves",
+                    "effect": {"pests": pest},
+                }
+            )
 
     if not state.get("draft_active", False) and _occurs(rng, sim_dt_seconds, DRAFT_MEAN_HOURS):
         rolled.append(
