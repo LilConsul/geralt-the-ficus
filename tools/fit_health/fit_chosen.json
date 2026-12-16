@@ -1,0 +1,74 @@
+{
+ "note": "Candidate #1 of the 20-restart CMA-ES fit (restart 4); k per simulated hour, TIME_COMPRESSION = 1.",
+ "score": 7.912628778928699,
+ "constants": {
+  "soil_L": 0.09437181655465565,
+  "soil_U": 89.96043883604993,
+  "temp_L": 11.558322638894483,
+  "vpd_U": 1.9752413513277167,
+  "light_L": 4.890087915710393,
+  "tox_U": 94.77097652884433,
+  "s": 3.196853532703556,
+  "t": 1.678181972026722,
+  "pest_score": 0.16252073702025008,
+  "neutral": 0.901152522803735,
+  "k_down": 0.7487596314553063,
+  "k_up": 0.9252164821627086,
+  "w_soil_moisture": 0.010434277633741287,
+  "w_air_humidity": 0.0570924598983307,
+  "w_light": 0.6025146764703108,
+  "w_toxicity": 1.0548554915811494,
+  "w_vpd": 0.016443462147725556,
+  "w_pests": 0.5401667150840789,
+  "w_cold_wet": 0.0920034754314036,
+  "w_hot_dry": 0.04714423657256044,
+  "w_salty_dry": 0.09160025479550654,
+  "w_air_temperature": 0.35,
+  "hum_L": 10.0,
+  "hum_U": 98.0,
+  "temp_U": 50.0,
+  "vpd_L": 0.2
+ },
+ "scenarios": {
+  "baseline": {
+   "rmse": 10.68,
+   "directions_right": "102/106"
+  },
+  "workday": {
+   "rmse": 5.38,
+   "directions_right": "80/84"
+  },
+  "neglect": {
+   "rmse": 1.02,
+   "directions_right": "16/17"
+  },
+  "drought": {
+   "rmse": 0.86,
+   "directions_right": "29/31"
+  },
+  "vacation": {
+   "rmse": 9.67,
+   "directions_right": "94/100"
+  },
+  "overfeed": {
+   "rmse": 5.42,
+   "directions_right": "113/120"
+  },
+  "heatwave": {
+   "rmse": 5.8,
+   "directions_right": "82/119"
+  },
+  "winter": {
+   "rmse": 5.3,
+   "directions_right": "120/120"
+  },
+  "draft": {
+   "rmse": 4.15,
+   "directions_right": "116/120"
+  },
+  "pests": {
+   "rmse": 3.24,
+   "directions_right": "116/120"
+  }
+ }
+}

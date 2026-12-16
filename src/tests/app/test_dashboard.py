@@ -163,7 +163,7 @@ def test_stub_areas_degrade(app):
     app.run()
     assert not app.exception
     text = _info(app)
-    assert "Analysis: coming in issue 2" in text
+    assert "Analysis: coming in issue 2" not in text
     assert "Charts: coming in issue 3" in text
 
 

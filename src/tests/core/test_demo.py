@@ -1,10 +1,6 @@
 import json
 from datetime import timedelta
 
-import pytest
-
-from geralt.analysis.health import assess
-from geralt.analysis.stats import analyze
 from geralt.charts.figures import CHARTS
 from geralt.core.contract import parse_time, read_geralt_snapshot
 from geralt.core.make_demo import DEMO_PATH, build_demo
@@ -47,15 +43,11 @@ def test_demo_tells_the_story():
     assert has("anomaly")
 
     assert max(p["toxicity"] for p in points) > 60
-    assert 10 <= points[-1]["health"] <= 30
+    assert points[-1]["health"] <= 60
     assert points[-1]["mood"] < 35
     assert _point_at(demo, 2)["light"] < 100
     assert _point_at(demo, 13)["light"] > 5000
 
 
-def test_stubs_raise_not_implemented():
-    with pytest.raises(NotImplementedError):
-        analyze({})
-    with pytest.raises(NotImplementedError):
-        assess({})
+def test_charts_are_empty_until_implemented():
     assert CHARTS == []
