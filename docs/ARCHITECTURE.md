@@ -50,10 +50,10 @@ src/geralt/
               demo.json     a recorded demo day                                  Denys
   persona/    mood.py, card.py, medallion.py, runes.py, assets/                  Denys
   sim/        collector.py, __main__.py   the loop and the session files         Denys
-              model.py      PlantModel (core's stand-in for now)                 Valerii
-              events.py     roll_events (stub)                                   Valerii
-  analysis/   health.py     assess (stub)                                        Michał
-              stats.py      analyze (stub)                                       Michał
+              model.py      PlantModel: room physics and care                    Valerii
+              events.py     roll_events: weather, pests and drafts               Valerii
+  analysis/   health.py     assess: mood target, health rate and notices         Michał
+              stats.py      analyze: snapshot statistics                         Michał
   charts/     figures.py    fig_* functions (none yet)                           Viktoria
   app/        dashboard.py  the Streamlit page                                   Viktoria
 src/tests/<area>/           tests mirror the packages
@@ -64,16 +64,13 @@ Only the owner edits a file; everyone else opens a pull request for the owner.
 
 ## The seams (spec §5.3)
 
-Each teammate's part is a stub with a fixed signature. Until it lands, core keeps the
-page working without it:
-
-| Interface | Called by | Until it is implemented |
-|-----------|-----------|-------------------------|
-| `PlantModel(seed, sim_start)` with `apply`, `tick`, `point`, `state`, `sim_time`, `toggles` | collector, every tick | `sim/model.py` is core's simple stand-in |
-| `events.roll_events(rng, state, sim_dt_seconds) -> list[event]` | the model, every tick | no random events |
-| `health.assess(conditions) -> {mood_target, health_per_hour, notices}` | the model every tick; the page for notices | `model.fallback_assess` |
-| `stats.analyze(snapshot) -> dict` | the page | "coming in issue 2" |
-| `figures.fig_*(snapshot, analysis) -> go.Figure`, listed in `figures.CHARTS` | the page | "coming in issue 3" |
+| Interface | Called by |
+|-----------|-----------|
+| `PlantModel(seed, sim_start)` with `apply`, `tick`, `point`, `state`, `sim_time`, `toggles` | collector, every tick |
+| `events.roll_events(rng, state, sim_dt_seconds) -> list[event]` | the model, which stamps events with simulated time before publishing |
+| `health.assess(conditions) -> {mood_target, health_per_hour, notices}` | the model every tick |
+| `stats.analyze(snapshot) -> dict` | the page |
+| `figures.fig_*(snapshot, analysis) -> go.Figure`, listed in `figures.CHARTS` | the page |
 
 A bug in teammate code must not stop the others' work:
 

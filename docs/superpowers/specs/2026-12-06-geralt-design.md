@@ -219,7 +219,9 @@ class PlantModel:
 
 # geralt/sim/events.py (issue 1; the stub moves here from analysis/), called by the model
 def roll_events(rng: random.Random, state: dict, sim_dt_seconds: float) -> list[dict]:
-    """Return new contract events. Never mutates `state`.
+    """Return event dictionaries without mutating `state`.
+    The model stamps `time` and `source` before publishing each event.
+    Callers can supply `sim_time` in state to get timestamps directly.
     Each event may carry an "effect" dict that the plant model applies:
       weather_change  -> {"weather": "cloudy"}
       pests_appeared  -> {"pests": "spider_mite"}
