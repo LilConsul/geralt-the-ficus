@@ -85,7 +85,8 @@ def test_weather_lasts_at_least_six_simulated_hours():
     assert model.state()["weather"] == previous_weather
 
 
-def test_auto_window_airs_out_a_stuffy_room_even_when_it_is_cool():
+def test_auto_window_airs_out_a_stuffy_room_even_when_it_is_cool(monkeypatch):
+    monkeypatch.setattr(events, "roll_events", lambda *_: [])
     vented = PlantModel(seed=1, sim_start=MIDNIGHT)
     closed = PlantModel(seed=1, sim_start=MIDNIGHT)
     closed.apply(_cmd("set_toggle", toggle="auto_window", enabled=False))
@@ -100,6 +101,9 @@ def test_auto_window_airs_out_a_stuffy_room_even_when_it_is_cool():
 
     assert closed.state()["window_open"] is False
     assert closed.point()["air_temperature"] < 24
+    assert vented.temperature == closed.temperature
+    vented.tick(TICK)
+    closed.tick(TICK)
     first_cooling = closed.point()["air_temperature"] - vented.point()["air_temperature"]
     assert 0 < first_cooling < 1
     _run(vented, 0.5)
@@ -107,6 +111,31 @@ def test_auto_window_airs_out_a_stuffy_room_even_when_it_is_cool():
     assert closed.point()["air_temperature"] - vented.point()["air_temperature"] > first_cooling
     assert any(event["kind"] == "window_close" for event in _run(vented, 1.5))
     assert vented.state()["window_open"] is False
+
+
+def test_auto_window_responds_to_the_room_temperature_during_a_heatwave(monkeypatch):
+    monkeypatch.setattr(events, "roll_events", lambda *_: [])
+    model = PlantModel(sim_start=MIDNIGHT + timedelta(hours=12))
+    model.weather = "heatwave"
+    assert model.temperature < 24
+
+    assert model.tick(TICK) == []
+    assert not model.window_open
+
+    for _ in range(10):
+        events_this_tick = model.tick(TICK)
+        if events_this_tick:
+            break
+    assert [event["kind"] for event in events_this_tick] == ["window_open"]
+    assert model.temperature > 24
+
+    model.weather = "cloudy"
+    for _ in range(60):
+        if any(event["kind"] == "window_close" for event in model.tick(TICK)):
+            break
+    else:
+        pytest.fail("The window stayed open in a cool room")
+    assert model.temperature < 21
 
 
 def test_cold_draft_temporarily_cools_the_room():
@@ -217,7 +246,7 @@ def test_regular_care_sustains_geralt_for_a_week_with_untreated_pests():
     assert model.state()["health"] > 50
 
 
-@pytest.mark.parametrize(("start_hour", "seed"), [(0, 2), (6, 4), (12, 6), (18, 3)])
+@pytest.mark.parametrize(("start_hour", "seed"), [(0, 2), (6, 4), (12, 6), (18, 3), (19, 7)])
 def test_real_health_care_off_kills_geralt_in_three_to_five_real_minutes(start_hour, seed):
     start = MIDNIGHT + timedelta(hours=start_hour)
     model = PlantModel(seed=seed, sim_start=start)

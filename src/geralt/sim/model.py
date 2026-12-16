@@ -243,18 +243,18 @@ class PlantModel:
         temperature = 19.0 + 4.0 * daylight + self.stuffiness
         temperature += WEATHER_TEMPERATURE_OFFSET[self.weather]
         temperature += self._anomaly_delta("air_temperature")
-        happened = self._auto_window(temperature)
         if self.window_open:
             temperature -= WINDOW_COOLING_C
         if seconds == 0:
             self.temperature = temperature
             self.humidity = self._humidity_target()
-        else:
-            temperature_response = 1 - exp(-seconds / TEMPERATURE_TIME_CONSTANT_S)
-            self.temperature += (temperature - self.temperature) * temperature_response
-            humidity_response = 1 - exp(-seconds / HUMIDITY_TIME_CONSTANT_S)
-            self.humidity += (self._humidity_target() - self.humidity) * humidity_response
-        return happened
+            return []
+
+        temperature_response = 1 - exp(-seconds / TEMPERATURE_TIME_CONSTANT_S)
+        self.temperature += (temperature - self.temperature) * temperature_response
+        humidity_response = 1 - exp(-seconds / HUMIDITY_TIME_CONSTANT_S)
+        self.humidity += (self._humidity_target() - self.humidity) * humidity_response
+        return self._auto_window()
 
     def _humidity_target(self) -> float:
         # Soil evaporation adds moisture. Ventilation brings the room closer to outdoor air.
@@ -263,19 +263,15 @@ class PlantModel:
         indoor = 54.0 + 0.18 * self.soil - 1.2 * (self.temperature - 19.0)
         return _clamp(indoor + (outside - indoor) * exchange + self._anomaly_delta("air_humidity"))
 
-    def _auto_window(self, closed_room_temperature: float) -> list[dict]:
+    def _auto_window(self) -> list[dict]:
         if not self.toggles["auto_window"]:
             return []
-        hot = closed_room_temperature > 24
+        hot = self.temperature > 24
         if not self.window_open and (hot or self.stuffiness >= 3):
             self.window_open = True
             detail = "Too warm: Aard" if hot else "Stuffy room: Aard"
             return [self._event("window_open", "automation", detail)]
-        if (
-            self.window_open
-            and closed_room_temperature - WINDOW_COOLING_C < 21
-            and self.stuffiness <= 0.75
-        ):
+        if self.window_open and self.temperature < 21 and self.stuffiness <= 0.75:
             self.window_open = False
             return [self._event("window_close", "automation", "Cool and aired out")]
         return []

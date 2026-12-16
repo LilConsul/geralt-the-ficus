@@ -37,7 +37,7 @@ from math import exp, isfinite, log
 LIMITS = {
     "soil_moisture": (
         "target",
-        20.0,
+        21.0,
         55.0,
         89.96043883604993,
         0.010434277633741287,
