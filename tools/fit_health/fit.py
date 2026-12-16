@@ -2,8 +2,8 @@
 
   uv run --with cma --with plotly python tools/fit_health/fit.py [restarts]   # writes output/scenarios/fit.html, opens it
 
-Sensor traces come from the unmodified PlantModel ticked every 2 simulated minutes, as the app does,
-driven by the same stories as expected.py. Health does not feed back into the sensors, so the traces
+Sensor traces come from PlantModel ticked every 2 simulated minutes, as the app does,
+with events scripted by the stories in expected.py. Health does not feed back into the sensors, so the traces
 are fixed data and every candidate set of constants is just a replay of them, vectorised over the
 population. Rates are fitted per simulated hour, as health.py uses them.
 """
@@ -20,10 +20,19 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 import expected  # noqa: E402 -- tools/fit_health/ is not a package; the path insert above makes it importable
-from scenarios import ALL_OFF, ALL_ON, _apply, cmd, draft, pests, toggle, weather  # noqa: E402 -- same
+from scenarios import (  # noqa: E402 -- same
+    ALL_OFF,
+    ALL_ON,
+    ScriptedModel,
+    _apply,
+    cmd,
+    draft,
+    pests,
+    toggle,
+    weather,
+)
 
 from geralt.analysis import health  # noqa: E402
-from geralt.sim.model import PlantModel  # noqa: E402
 
 START = datetime(2026, 1, 5, 6, tzinfo=timezone.utc)
 SEED = 7
@@ -88,7 +97,7 @@ def trace(name):
         {"mood_target": 50.0, "health_per_hour": 0.0, "notices": []},
     )[1]
     try:
-        model = PlantModel(seed=SEED, sim_start=START)
+        model = ScriptedModel(seed=SEED, sim_start=START)
         pending = _story(name)
         for k in range(HOURS * PER_HOUR):
             hour = k / PER_HOUR
@@ -138,7 +147,7 @@ def load():
             X["light"][i, h] = c["light"]
             X["tox"][i, h] = c["toxicity"]
             X["vpd"][i, h] = health.vapour_pressure_deficit(c["air_temperature"], c["air_humidity"])
-            X["pests"][i, h] = 1.0 if c["pests"] else 0.0
+            X["pests"][i, h] = c["pest_pressure"]
             X["day"][i, h] = 1.0 if c["daytime"] else 0.0
         for j, (_, value, sign) in enumerate(d["rows"]):
             E["health"][i, j] = value
@@ -177,7 +186,7 @@ def rates(p, X, per_tick=False):
     d["toxicity"] = np.where(
         X["tox"] <= 40.0, 1.0, np.clip((X["tox"] - c["tox_U"]) / (40.0 - c["tox_U"]), 0, 1) ** tt
     )
-    d["pests"] = np.where(X["pests"] > 0, c["pest_score"], 1.0)
+    d["pests"] = 1.0 - (1.0 - c["pest_score"]) * X["pests"]
     cold = np.where(X["temp"] < 20.0, 1 - d["air_temperature"], 0.0)
     hot = np.where(X["temp"] > 20.0, 1 - d["air_temperature"], 0.0)
     wet = np.where(X["soil"] > 55.0, 1 - d["soil_moisture"], 0.0)

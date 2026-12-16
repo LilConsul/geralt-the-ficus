@@ -99,6 +99,8 @@ def fallback_assess(conditions: dict) -> dict:
 class PlantModel:
     """Geralt and his room, advanced by `tick` on a simulated clock."""
 
+    _soil_and_toxicity_rate_scale = 1.0
+
     def __init__(self, seed: int = 7, sim_start: datetime | None = None):
         self.rng = random.Random(seed)
         self._event_rng = random.Random(self.rng.getrandbits(64))
@@ -182,12 +184,13 @@ class PlantModel:
         draft_active = "air_temperature" in self._anomalies
         self.sim_time += timedelta(seconds=sim_dt_seconds)
         happened = []
-        self.soil = _clamp(self.soil - (8 + 0.5 * max(0.0, self.temperature - 21)) * hours)
+        drying = 8 + 0.5 * max(0.0, self.temperature - 21)
+        self.soil = _clamp(self.soil - drying * hours * self._soil_and_toxicity_rate_scale)
         if self.toggles["auto_water"] and self.alive and self.soil < THIRSTY:
             self.soil = _clamp(self.soil + 40)
             happened.append(self._event("water", "automation", "Soil below 25%: auto-watered"))
         happened += self._environment(sim_dt_seconds)
-        self.toxicity = _clamp(self.toxicity - 2.5 * hours)
+        self.toxicity = _clamp(self.toxicity - 2.5 * hours * self._soil_and_toxicity_rate_scale)
         if self.alive:
             if self.pests:
                 suitability = events.pest_suitability(self.pests, self.temperature, self.humidity)
@@ -294,17 +297,20 @@ class PlantModel:
         happened = []
         for event in rolled:
             event = {**event, "time": timestamp, "source": "random"}
-            effect = event.get("effect") or {}
-            if "weather" in effect:
-                self.weather = effect["weather"]
-                self._weather_since = self.sim_time
-            if "pests" in effect:
-                self.pests = effect["pests"]
-                self._pest_pressure = INITIAL_PEST_PRESSURE if self.pests else 0.0
-            if event["kind"] == "anomaly":
-                self._apply_anomaly(effect)
+            self._apply_event_effect(event)
             happened.append(event)
         return happened
+
+    def _apply_event_effect(self, event: dict) -> None:
+        effect = event.get("effect") or {}
+        if "weather" in effect:
+            self.weather = effect["weather"]
+            self._weather_since = self.sim_time
+        if "pests" in effect:
+            self.pests = effect["pests"]
+            self._pest_pressure = INITIAL_PEST_PRESSURE if self.pests else 0.0
+        if event["kind"] == "anomaly":
+            self._apply_anomaly(effect)
 
     def _apply_anomaly(self, effect: dict) -> None:
         metric = effect.get("metric")
