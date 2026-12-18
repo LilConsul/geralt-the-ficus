@@ -14,13 +14,11 @@ compressed soil drying and toxicity decay with real-world rates. Edit SCENARIOS 
 import argparse
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
-from math import exp
+from datetime import datetime, timezone
 from pathlib import Path
 
 from geralt.analysis import health
 from geralt.core.contract import SESSIONS_DIR
-from geralt.sim import model as sim_model
 from geralt.sim.collector import Collector, create_session
 from geralt.sim.model import PlantModel
 
@@ -35,28 +33,17 @@ SOIL_SLOWDOWN = 24.0
 DAY = 24
 
 
-class RealisticModel(PlantModel):
-    """PlantModel with real-world soil drying and fertiliser salts (calibration only)."""
+class ScriptedModel(PlantModel):
+    """Run the usual simulator with events supplied by the scenario."""
 
-    def tick(self, sim_dt_seconds):
-        # mirrors PlantModel.tick with the two rates swapped
-        hours = sim_dt_seconds / 3600
-        self.sim_time += timedelta(seconds=sim_dt_seconds)
-        happened = self._random_events(sim_dt_seconds)
-        self._environment(hours)
-        happened += self._automation()
-        drying = (8 + 0.5 * max(0.0, self.temperature - 21)) / SOIL_SLOWDOWN
-        self.soil = sim_model._clamp(self.soil - drying * hours)
-        self.toxicity = sim_model._clamp(self.toxicity - 2.5 / SOIL_SLOWDOWN * hours)
-        if self.alive:
-            reaction = self._assess()
-            pull = 1 - exp(-sim_dt_seconds / sim_model.MOOD_TIME_CONSTANT_S)
-            self.mood = sim_model._clamp(self.mood + (reaction["mood_target"] - self.mood) * pull)
-            self.health = sim_model._clamp(self.health + reaction["health_per_hour"] * hours)
-            if self.health <= 0:
-                self.alive, self.mood = False, 0.0
-                happened.append(self._event("death", "automation", "Geralt has died"))
-        return happened
+    def _random_events(self, sim_dt_seconds: float, draft_active: bool) -> list[dict]:
+        return []
+
+
+class RealisticModel(ScriptedModel):
+    """Use slower soil drying and fertiliser decay for calibration scenarios."""
+
+    _soil_and_toxicity_rate_scale = 1 / SOIL_SLOWDOWN
 
 
 def toggle(name, on):
@@ -153,27 +140,18 @@ EXPECT = {
 def _apply(model, step):
     if step[0] == "cmd":
         return model.apply(step[1])
-    # random events (sim/events.py) are still a stub, so set the fields they would set
     if step[0] == "weather":
-        model.weather = step[1]
-        return [
-            {
-                **model._event("weather_change", "random", f"Scenario: {step[1]}"),
-                "effect": {"weather": step[1]},
-            }
-        ]
-    if step[0] == "pests":
-        model.pests = step[1]
-        return [
-            {
-                **model._event("pests_appeared", "random", f"Scenario: {step[1]}"),
-                "effect": {"pests": step[1]},
-            }
-        ]
-    _, delta, hours = step
-    # +1 s: model.py applies the anomaly while sim_time < end, so an end on a tick would drop the last hour
-    model.anomaly = ("air_temperature", delta, model.sim_time + timedelta(hours=hours, seconds=1))
-    return [model._event("anomaly", "random", f"Scenario: draft {delta:+.0f} °C for {hours} h")]
+        event = model._event("weather_change", "random", f"Scenario: {step[1]}")
+        event["effect"] = {"weather": step[1]}
+    elif step[0] == "pests":
+        event = model._event("pests_appeared", "random", f"Scenario: {step[1]}")
+        event["effect"] = {"pests": step[1]}
+    else:
+        _, delta, hours = step
+        event = model._event("anomaly", "random", f"Scenario: draft {delta:+.0f} °C for {hours} h")
+        event["effect"] = {"metric": "air_temperature", "delta": delta, "duration_s": hours * 3600}
+    model._apply_event_effect(event)
+    return [event]
 
 
 def run(name, sessions_dir, real_time):

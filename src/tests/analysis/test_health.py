@@ -31,6 +31,12 @@ def test_pests_hurt_and_are_reported():
     assert any(n["metric"] == "pests" and n["severity"] == "bad" for n in reaction["notices"])
 
 
+def test_pest_damage_grows_with_infestation_pressure():
+    light = _rate(pests="spider_mite", pest_pressure=0.1)
+    heavy = _rate(pests="spider_mite", pest_pressure=0.5)
+    assert _rate() > light > heavy > _rate(pests="spider_mite")
+
+
 def test_hot_air_hurts_more_when_it_is_also_dry():
     assert _rate(air_temperature=32.0, air_humidity=25.0) < _rate(air_temperature=32.0)
 

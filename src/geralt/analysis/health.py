@@ -6,7 +6,7 @@ factor at 0 pulls D down by its weight instead of zeroing it, and several bad fa
 factors are:
 - one Derringer-Suich curve per sensor, plus one for the vapour pressure deficit (VPD), which
   joins air temperature and humidity: hot and dry air is worse than either alone;
-- pests: a fixed score while any are present;
+- pests: a score that worsens with infestation pressure;
 - pairs that only hurt together (cold + wet soil, hot + dry soil, salts + dry soil):
   d = 1 - a*b, where a and b are how bad each side is.
 
@@ -26,9 +26,9 @@ Sources:
 - Saturation vapour pressure (Tetens form): FAO Irrigation and Drainage Paper 56, eq. 11.
 
 The sensor targets come from those care sources. The limits, exponents, pest score, weights,
-NEUTRAL and the rates are fitted with CMA-ES to expected health curves of scripted scenarios run on
-the simulator's clock (tools/fit_health/, chosen fit in fit_chosen.json), so the rates are per
-simulated hour.
+NEUTRAL and the rates were fitted with CMA-ES to expected health curves of scripted scenarios on
+the simulator's clock (tools/fit_health/, chosen fit in fit_chosen.json). The dry-soil limit is
+calibrated against the live simulator. Rates are per simulated hour.
 """
 
 from math import exp, isfinite, log
@@ -37,7 +37,7 @@ from math import exp, isfinite, log
 LIMITS = {
     "soil_moisture": (
         "target",
-        0.09437181655465565,
+        21.0,
         55.0,
         89.96043883604993,
         0.010434277633741287,
@@ -182,6 +182,7 @@ def assess(conditions: dict) -> dict:
                    "severity": "ok" | "warn" | "bad", "text": str}]
     }
     Light counts only while `daytime` is true; at night its desirability is 1.
+    Optional `pest_pressure` scales the fitted pest penalty from 0 to 1.
     """
     values = {metric: float(conditions[metric]) for metric in SENSORS}
     values["vpd"] = vapour_pressure_deficit(values["air_temperature"], values["air_humidity"])
@@ -195,7 +196,8 @@ def assess(conditions: dict) -> dict:
         else:
             scores[metric] = desirability(metric, value)
     pests = conditions.get("pests")
-    scores["pests"] = PEST_SCORE if pests else 1.0
+    pressure = min(1.0, max(0.0, conditions.get("pest_pressure", 1.0))) if pests else 0.0
+    scores["pests"] = 1.0 - (1.0 - PEST_SCORE) * pressure
     for name, ((metric_a, side_a), (metric_b, side_b), _, _) in PAIRS.items():
         scores[name] = 1.0 - badness(metric_a, values[metric_a], side_a) * badness(
             metric_b, values[metric_b], side_b
@@ -225,7 +227,7 @@ def assess(conditions: dict) -> dict:
                 "metric": "pests",
                 "value": None,
                 "ideal": "none",
-                "severity": "bad",
+                "severity": "bad" if pressure >= 0.5 else "warn",
                 "text": f"{str(pests).replace('_', ' ')} on the leaves.",
             }
         )

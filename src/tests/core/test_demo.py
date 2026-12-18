@@ -1,13 +1,9 @@
 import json
-import random
 from datetime import timedelta
-
-import pytest
 
 from geralt.charts.figures import CHARTS
 from geralt.core.contract import parse_time, read_geralt_snapshot
 from geralt.core.make_demo import DEMO_PATH, build_demo
-from geralt.sim.events import roll_events
 
 
 def test_demo_file_is_valid():
@@ -53,7 +49,5 @@ def test_demo_tells_the_story():
     assert _point_at(demo, 13)["light"] > 5000
 
 
-def test_stubs_raise_not_implemented():
-    with pytest.raises(NotImplementedError):
-        roll_events(random.Random(1), {}, 120)
+def test_charts_are_empty_until_implemented():
     assert CHARTS == []

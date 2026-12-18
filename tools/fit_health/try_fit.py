@@ -16,10 +16,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 import fit  # noqa: E402 -- tools/fit_health/ is not a package; the path insert above makes it importable
-from scenarios import _apply, cmd, draft, pests, toggle, weather  # noqa: E402 -- same
+from scenarios import ScriptedModel, _apply, cmd, draft, pests, toggle, weather  # noqa: E402 -- same
 
 from geralt.analysis import health  # noqa: E402
-from geralt.sim.model import PlantModel  # noqa: E402
 
 HOURS = 48
 START_HEALTH = 70.0
@@ -64,7 +63,7 @@ def trace(story):
         {"mood_target": 50.0, "health_per_hour": 0.0, "notices": []},
     )[1]
     try:
-        model = PlantModel(seed=fit.SEED, sim_start=START)
+        model = ScriptedModel(seed=fit.SEED, sim_start=START)
         pending = dict(story)
         for k in range(HOURS * fit.PER_HOUR):
             for due in sorted(t for t in pending if k / fit.PER_HOUR >= t):
@@ -88,7 +87,7 @@ def arrays(conds):
     X["vpd"] = np.array(
         [[health.vapour_pressure_deficit(c["air_temperature"], c["air_humidity"]) for c in conds]]
     )
-    X["pests"] = np.array([[1.0 if c["pests"] else 0.0 for c in conds]])
+    X["pests"] = np.array([[c["pest_pressure"] for c in conds]])
     X["day"] = np.array([[1.0 if c["daytime"] else 0.0 for c in conds]])
     return X
 
