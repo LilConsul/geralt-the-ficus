@@ -6,7 +6,12 @@ from html import escape
 import plotly.graph_objects as go
 
 from geralt.analysis.health import desirability
-from geralt.analysis.stats import SOIL_JUMP
+from geralt.analysis.stats import (
+    CORRELATION_METHOD,
+    EFFECT_WINDOW_MINUTES,
+    SOIL_JUMP,
+)
+from geralt.app.findings import EVENT_NAMES
 from geralt.core.contract import COMFORT, parse_time
 from geralt.persona.mood import mood_state
 from geralt.sim.model import LAMP_HOURS, THIRSTY
@@ -17,6 +22,8 @@ CHARTS = [
     "fig_needs_radar",
     "fig_daily_light",
     "fig_soil",
+    "fig_event_effects",
+    "fig_correlations",
 ]
 COLORS = {
     "background": "#192825",
@@ -525,5 +532,205 @@ def fig_soil(snapshot, analysis=None):
     fig.update_xaxes(tickformat="%d %b %H:%M")
     fig.update_yaxes(range=[0, 100])
     fig.update_layout(hovermode="x unified")
+
+    return fig
+
+
+#adding event effects graph
+def fig_event_effects(snapshot, analysis=None):
+    """Compare Geralt's average mood before and after events."""
+    fig = create_figure(
+        "Mood Before & After Events",
+        "Average mood (0–100)",
+        "",
+        height=400,
+    )
+
+    effects = (analysis or {}).get("event_effects", [])
+
+    # Only include events with enough observations on both sides.
+    valid = [
+        event for event in effects
+        if event["mood_before"] is not None
+        and event["mood_after"] is not None
+    ]
+
+    if not valid:
+        return empty_figure(
+            fig,
+            "Not enough before/after observations yet",
+        )
+
+    # Sort by the absolute change in mood.
+    valid.sort(
+        key=lambda event: abs(
+            event["mood_after"] - event["mood_before"]
+        ),
+        reverse=True,
+    )
+
+    labels = [
+        EVENT_NAMES.get(
+            event["kind"],
+            event["kind"].replace("_", " ").title(),
+        )
+        for event in valid
+    ]
+
+    before = [event["mood_before"] for event in valid]
+    after = [event["mood_after"] for event in valid]
+
+    changes = [
+        round(event["mood_after"] - event["mood_before"], 1)
+        for event in valid
+    ]
+
+    fig.add_trace(go.Bar(
+        x=before,
+        y=labels,
+        orientation="h",
+        name="Before",
+        marker_color=COLORS["blue"],
+        hovertemplate="%{x:.1f} pts<extra>Before</extra>",
+    ))
+
+    fig.add_trace(go.Bar(
+        x=after,
+        y=labels,
+        orientation="h",
+        name="After",
+        marker_color=COLORS["green"],
+        customdata=changes,
+        hovertemplate=(
+            "%{x:.1f} pts<br>"
+            "Mood change: %{customdata:+.1f} pts"
+            "<extra>After</extra>"
+        ),
+    ))
+
+    fig.update_layout(
+        title=(
+            "Mood Before & After Events"
+            f"<br><sup>{EFFECT_WINDOW_MINUTES:g}-minute windows "
+            "before and after each event</sup>"
+        ),
+        barmode="group",
+        height=max(370, 140 + 45 * len(valid)),
+        margin=dict(l=150, r=25, t=90, b=55),
+    )
+
+    fig.update_xaxes(range=[0, 100])
+    fig.update_yaxes(
+        autorange="reversed",
+        showgrid=False,
+        automargin=True,
+    )
+
+    return fig
+
+
+
+#Corelation heatmap
+def fig_correlations(snapshot, analysis=None):
+    """Visualise correlations between all measured metrics."""
+    method = (
+        "Spearman"
+        if CORRELATION_METHOD == "ranked"
+        else "Pearson"
+    )
+
+    fig = create_figure(
+        f"{method} Correlation Matrix",
+        height=450,
+    )
+
+    correlations = (analysis or {}).get("correlations", {})
+
+    metrics = correlations.get("metrics", [])
+    matrix = correlations.get("matrix", [])
+
+    if not metrics or not matrix or not any(
+        value is not None
+        for row in matrix
+        for value in row
+    ):
+        return empty_figure(
+            fig,
+            "Not enough variation for correlation analysis",
+        )
+
+    metric_labels = {
+        "soil_moisture": "Soil moisture",
+        "light": "Light",
+        "air_temperature": "Temperature",
+        "air_humidity": "Humidity",
+        "mood": "Mood",
+        "health": "Health",
+        "toxicity": "Toxicity",
+    }
+
+    labels = [
+        metric_labels.get(metric, metric)
+        for metric in metrics
+    ]
+
+    annotations = [
+        [
+            f"{value:.2f}" if value is not None else ""
+            for value in row
+        ]
+        for row in matrix
+    ]
+
+    fig.add_trace(go.Heatmap(
+        x=labels,
+        y=labels,
+        z=matrix,
+        zmin=-1,
+        zmax=1,
+        zmid=0,
+        colorscale=[
+            [0, "#CB736B"],
+            [0.5, "#273A37"],
+            [1, "#409B83"],
+        ],
+        text=annotations,
+        texttemplate="%{text}",
+        textfont=dict(
+            size=11,
+            color=COLORS["text"],
+        ),
+        xgap=2,
+        ygap=2,
+        hoverongaps=False,
+        colorbar=dict(
+            title="r",
+            tickvals=[-1, 0, 1],
+            thickness=12,
+        ),
+        hovertemplate=(
+            "%{y} × %{x}<br>"
+            "Correlation: %{z:.2f}"
+            "<extra></extra>"
+        ),
+    ))
+
+    fig.update_layout(
+        title=(
+            f"{method} Correlation Matrix"
+            "<br><sup>Blank cells indicate undefined correlations</sup>"
+        ),
+        margin=dict(l=110, r=25, t=85, b=100),
+    )
+
+    fig.update_xaxes(
+        tickangle=-35,
+        showgrid=False,
+    )
+
+    fig.update_yaxes(
+        autorange="reversed",
+        showgrid=False,
+    )
 
     return fig
