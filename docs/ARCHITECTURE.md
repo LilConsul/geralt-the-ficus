@@ -71,7 +71,7 @@ Only the owner edits a file; everyone else opens a pull request for the owner.
 | `events.roll_events(rng, state, sim_dt_seconds) -> list[event]` | the model, which stamps events with simulated time before publishing |
 | `health.assess(conditions) -> {mood_target, health_per_hour, notices}` | the model every tick |
 | `stats.analyze(snapshot) -> dict` | the page |
-| `figures.fig_*(snapshot, analysis) -> go.Figure`, listed in `figures.CHARTS` | the page |
+| `figures.fig_*(snapshot, analysis) -> altair.TopLevelMixin`, listed in `figures.CHARTS` | the page |
 
 A bug in teammate code must not stop the others' work:
 

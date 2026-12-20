@@ -72,7 +72,7 @@ with the project.
 | **Denys** | Core: data contract between processes, the collector loop and command channel, Geralt's persona (images, lines, mood → visuals), first version of the dashboard and care controls |
 | **Valerii** | Simulator: the room's physics and day/night cycle, applying commands, automations, random events (weather, pests, drafts) |
 | **Michał** | Health and statistics: research on ficus needs, health rules with plain-language notices, forecast, event effects, anomalies, correlations, comfort share |
-| **Viktoria** | Charts and the dashboard: Plotly figures, putting charts, notices and statistics into the page, layout and UI improvements |
+| **Viktoria** | Charts and the dashboard: Altair figures, putting charts, notices and statistics into the page, layout and UI improvements |
 
 Every member works against a shared demo snapshot. This way nobody waits for
 anybody else, and an unfinished part does not break the rest of the application.

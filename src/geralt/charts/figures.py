@@ -1,34 +1,31 @@
-"""Interactive Plotly visualisations for Geralt's dashboard."""
+"""Interactive, data-driven Altair visualisations for Geralt's dashboard."""
 
-from datetime import timedelta
-from html import escape
+from datetime import timedelta, timezone
 
-import plotly.graph_objects as go
+import altair as alt
+import pandas as pd
 
 from geralt.analysis.health import desirability
-from geralt.analysis.stats import (
-    CORRELATION_METHOD,
-    EFFECT_WINDOW_MINUTES,
-    SOIL_JUMP,
-)
+from geralt.analysis.stats import CORRELATION_METHOD, EFFECT_WINDOW_MINUTES, SOIL_JUMP
 from geralt.app.findings import EVENT_NAMES
-from geralt.core.contract import COMFORT, parse_time
+from geralt.core.contract import COMFORT, METRICS, parse_time
 from geralt.persona.mood import mood_state
 from geralt.sim.model import LAMP_HOURS, THIRSTY
 
 CHARTS = [
     "fig_timeline",
     "fig_comfort_map",
-    "fig_needs_radar",
+    "fig_care_needs",
     "fig_daily_light",
     "fig_soil",
     "fig_event_effects",
     "fig_correlations",
 ]
+
 COLORS = {
-    "background": "#192825",
     "plot": "#14211F",
     "text": "#E8F0E9",
+    "muted": "#A6BBB1",
     "grid": "#30433D",
     "green": "#81C9A3",
     "gold": "#E5BC71",
@@ -47,674 +44,347 @@ STATE_COLORS = {
     "dead": "#84908E",
 }
 
+LABELS = {
+    "soil_moisture": "Soil moisture",
+    "light": "Light",
+    "air_temperature": "Temperature",
+    "air_humidity": "Humidity",
+    "mood": "Mood",
+    "health": "Health",
+    "toxicity": "Toxicity",
+}
 
-def create_figure(title, x_title="", y_title="", height=370):
-    """Apply consistent styling to all dashboard charts."""
-    fig = go.Figure()
+FONT = '"Source Sans", "Source Sans Pro", sans-serif'
+TIME = alt.Scale(type="utc")
 
-    fig.update_layout(
-        title=title,
-        template="plotly_dark",
-        paper_bgcolor=COLORS["background"],
-        plot_bgcolor=COLORS["plot"],
-        font=dict(
-            family="Arial",
+TIME_AXIS = alt.Axis(
+    title="Simulated time (UTC)",
+    tickCount=6,
+    labelOverlap="greedy",
+    labelExpr=(
+        "utchours(datum.value) == 0 && utcminutes(datum.value) == 0"
+        " ? utcFormat(datum.value, '%d %b') : utcFormat(datum.value, '%H:%M')"
+    ),
+)
+
+SCORE = alt.Scale(domain=[0, 100])
+
+
+def _table(rows, columns):
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _time(value):
+    return parse_time(value).astimezone(timezone.utc)
+
+
+def _when(value):
+    return _time(value).strftime("%d %b %H:%M UTC")
+
+
+def _style(chart, title, subtitle="", height=300):
+    return (
+        chart.properties(
+            title=alt.TitleParams(
+                title,
+                subtitle=[subtitle] if subtitle else [],
+                anchor="start",
+            ),
+            height=height,
+            background="transparent",
+        )
+        .configure_view(fill=COLORS["plot"], stroke=None)
+        .configure_title(
+            font=FONT,
+            fontSize=16,
             color=COLORS["text"],
-            size=12,
-        ),
-        height=height,
-        xaxis_title=x_title,
-        yaxis_title=y_title,
-        margin=dict(l=55, r=25, t=80, b=55),
-        legend=dict(
-            orientation="h",
-            x=0,
-            y=1.02,
-        ),
+            subtitleFont=FONT,
+            subtitleColor=COLORS["muted"],
+            offset=12,
+        )
+        .configure_axis(
+            labelFont=FONT,
+            titleFont=FONT,
+            labelColor=COLORS["muted"],
+            titleColor=COLORS["text"],
+            gridColor=COLORS["grid"],
+            domainColor=COLORS["grid"],
+            tickColor=COLORS["grid"],
+        )
+        .configure_legend(
+            orient="top",
+            direction="horizontal",
+            title=None,
+            labelFont=FONT,
+            labelColor=COLORS["text"],
+        )
     )
 
-    fig.update_xaxes(gridcolor=COLORS["grid"])
-    fig.update_yaxes(gridcolor=COLORS["grid"])
 
-    return fig
-
-
-def empty_figure(fig, message):
-    """Display a message when there is not enough data."""
-    fig.add_annotation(
-        text=message,
-        x=0.5,
-        y=0.5,
-        xref="paper",
-        yref="paper",
-        showarrow=False,
+def _message(show, message):
+    data = _table(
+        [{"message": message}] if show else [],
+        ["message"],
+    )
+    return (
+        alt.Chart(data)
+        .mark_text(
+            color=COLORS["muted"],
+            fontSize=13,
+        )
+        .encode(text="message:N")
     )
 
-    fig.update_xaxes(visible=False)
-    fig.update_yaxes(visible=False)
 
-    return fig
+def _time_x(field="time"):
+    return alt.X(f"{field}:T", scale=TIME, axis=TIME_AXIS)
+
+
+def _state(point):
+    return mood_state(point["mood"], point["health"] > 0)
 
 
 def fig_timeline(snapshot, analysis=None):
-    """Display mood, health and events over simulated time."""
-    fig = create_figure(
-        "Mood & Health Timeline",
-        "Simulated time",
-        "Score (0–100)",
-        height=420,
-    )
-
     points = snapshot["points"]
+    bands, rows = [], []
 
-    if not points:
-        return empty_figure(fig, "Waiting for measurements")
+    start = _time(points[0]["time"]) if points else None
+    state = _state(points[0]) if points else None
 
-    times = [parse_time(p["time"]) for p in points]
-    mood = [p["mood"] for p in points]
-    health = [p["health"] for p in points]
+    for p in points:
+        at = _time(p["time"])
 
-    states = [mood_state(p["mood"], p["health"] > 0) for p in points]
+        if _state(p) != state:
+            bands.append(
+                {
+                    "start": start,
+                    "end": at,
+                    "state": state,
+                }
+            )
+            start, state = at, _state(p)
 
-    # Highlight periods with the same mood state.
-    start = times[0]
-    state = states[0]
-
-    for index in range(1, len(points)):
-        if states[index] != state:
-            fig.add_vrect(
-                x0=start,
-                x1=times[index],
-                fillcolor=STATE_COLORS[state],
-                opacity=0.12,
-                line_width=0,
-                layer="below",
+        for metric in ("health", "mood"):
+            rows.append(
+                {
+                    "time": at,
+                    "when": _when(p["time"]),
+                    "series": LABELS[metric],
+                    "score": p[metric],
+                    "state": _state(p).title(),
+                }
             )
 
-            start = times[index]
-            state = states[index]
+    if points:
+        bands.append(
+            {
+                "start": start,
+                "end": _time(points[-1]["time"]),
+                "state": state,
+            }
+        )
 
-    fig.add_vrect(
-        x0=start,
-        x1=times[-1],
-        fillcolor=STATE_COLORS[state],
-        opacity=0.12,
-        line_width=0,
-        layer="below",
-    )
-
-    # Health history.
-    fig.add_trace(
-        go.Scatter(
-            x=times,
-            y=health,
-            name="Health",
-            mode="lines" if len(points) > 1 else "markers",
-            line=dict(color=COLORS["green"], width=3),
-            hovertemplate="%{y:.1f} pts<extra>Health</extra>",
+    band_layer = (
+        alt.Chart(_table(bands, ["start", "end", "state"]))
+        .mark_rect(opacity=0.12)
+        .encode(
+            x=_time_x("start"),
+            x2="end:T",
+            color=alt.Color(
+                "state:N",
+                scale=alt.Scale(
+                    domain=list(STATE_COLORS),
+                    range=list(STATE_COLORS.values()),
+                ),
+                legend=None,
+            ),
         )
     )
 
-    # Mood history.
-    fig.add_trace(
-        go.Scatter(
-            x=times,
-            y=mood,
-            name="Mood",
-            mode="lines" if len(points) > 1 else "markers",
-            line=dict(color=COLORS["gold"], width=3),
-            customdata=states,
-            hovertemplate=("%{y:.1f} pts · %{customdata}<extra>Mood</extra>"),
-        )
+    base = alt.Chart(_table(rows, ["time", "when", "series", "score", "state"])).encode(
+        x=_time_x(),
+        y=alt.Y(
+            "score:Q",
+            title="Score (0–100)",
+            scale=alt.Scale(domain=[0, 112]),
+        ),
+        color=alt.Color(
+            "series:N",
+            scale=alt.Scale(
+                domain=["Health", "Mood"],
+                range=[COLORS["green"], COLORS["gold"]],
+            ),
+        ),
+        tooltip=[
+            "when:N",
+            "series:N",
+            alt.Tooltip("score:Q", format=".1f"),
+            "state:N",
+        ],
     )
 
-    # Group events that occurred at the same time.
     events = {}
 
-    for event in snapshot["events"]:
-        event_time = parse_time(event["time"])
+    if points:
+        first = _time(points[0]["time"])
+        last = _time(points[-1]["time"])
 
-        if times[0] <= event_time <= times[-1]:
-            kind = event["kind"].replace("_", " ").title()
-            detail = escape(str(event.get("detail", "")))
+        for event in snapshot["events"]:
+            at = _time(event["time"])
 
-            events.setdefault(event_time, []).append(f"{kind}: {detail}")
+            if first <= at <= last:
+                label = EVENT_NAMES.get(event["kind"], event["kind"])
+                events.setdefault(at, []).append(f"{label}: {event.get('detail', '')}")
 
-    if events:
-        fig.add_trace(
-            go.Scatter(
-                x=list(events),
-                y=[105] * len(events),
-                mode="markers",
-                name="Events",
-                marker=dict(
-                    color=COLORS["purple"],
-                    size=10,
-                    symbol="diamond",
-                ),
-                text=["<br>".join(details) for details in events.values()],
-                hovertemplate="%{text}<extra>Event</extra>",
-            )
+    markers = [
+        {
+            "time": at,
+            "when": at.strftime("%d %b %H:%M UTC"),
+            "event": " · ".join(labels),
+            "score": 105,
+        }
+        for at, labels in events.items()
+    ]
+
+    event_layer = (
+        alt.Chart(_table(markers, ["time", "when", "event", "score"]))
+        .mark_point(
+            shape="diamond",
+            filled=True,
+            size=75,
+            color=COLORS["purple"],
         )
-
-    fig.update_yaxes(
-        range=[0, 112],
-        tickvals=[0, 25, 50, 75, 100],
+        .encode(
+            x=_time_x(),
+            y=alt.Y("score:Q", scale=alt.Scale(domain=[0, 112])),
+            tooltip=["when:N", "event:N"],
+        )
     )
 
-    fig.update_xaxes(tickformat="%d %b %H:%M")
-    fig.update_layout(hovermode="x unified")
+    chart = alt.layer(
+        band_layer,
+        base.mark_line(strokeWidth=2.5, point=True),
+        base.mark_point(opacity=0, size=100).encode(
+            color=alt.Color(
+                "series:N",
+                scale=alt.Scale(
+                    domain=["Health", "Mood"],
+                    range=[COLORS["green"], COLORS["gold"]],
+                ),
+                legend=None,
+            )
+        ),
+        event_layer,
+        _message(not points, "Waiting for measurements"),
+    ).resolve_scale(color="independent")
 
-    return fig
+    return _style(
+        chart,
+        "Mood & Health Timeline",
+        "Purple diamonds mark events",
+        330,
+    )
 
 
-# Adding needs radar
 def fig_comfort_map(snapshot, analysis=None):
-    """Visualise temperature and humidity with a fading trail."""
-    fig = create_figure(
-        "Climate Comfort Map",
-        "Temperature (°C)",
-        "Humidity (%)",
+    trail = snapshot["points"][-120:]
+
+    rows = [
+        {
+            "temperature": p["air_temperature"],
+            "humidity": p["air_humidity"],
+            "when": _when(p["time"]),
+            "order": i,
+            "recency": (i + 1) / len(trail),
+        }
+        for i, p in enumerate(trail)
+    ]
+
+    columns = ["temperature", "humidity", "when", "order", "recency"]
+
+    t_low, t_high = COMFORT["air_temperature"]
+    h_low, h_high = COMFORT["air_humidity"]
+
+    zone = _table(
+        [
+            {
+                "t0": t_low,
+                "t1": t_high,
+                "h0": h_low,
+                "h1": h_high,
+            }
+        ],
+        ["t0", "t1", "h0", "h1"],
     )
 
-    points = snapshot["points"]
+    x = alt.X(
+        "temperature:Q",
+        title="Temperature (°C)",
+        scale=alt.Scale(zero=False),
+    )
+    y = alt.Y("humidity:Q", title="Humidity (%)", scale=SCORE)
 
-    if not points:
-        return empty_figure(fig, "Waiting for climate readings")
-
-    trail = points[-120:]
-
-    temperatures = [p["air_temperature"] for p in trail]
-    humidity = [p["air_humidity"] for p in trail]
-
-    temp_min, temp_max = COMFORT["air_temperature"]
-    hum_min, hum_max = COMFORT["air_humidity"]
-
-    # Highlight the ideal climate conditions.
-    fig.add_shape(
-        type="rect",
-        x0=temp_min,
-        x1=temp_max,
-        y0=hum_min,
-        y1=hum_max,
-        fillcolor=COLORS["green"],
-        opacity=0.15,
-        line=dict(
+    box = (
+        alt.Chart(zone)
+        .mark_rect(
             color=COLORS["green"],
-            dash="dot",
+            opacity=0.16,
+        )
+        .encode(
+            x=alt.X("t0:Q", scale=alt.Scale(zero=False)),
+            x2="t1:Q",
+            y=alt.Y("h0:Q", scale=SCORE),
+            y2="h1:Q",
+        )
+    )
+
+    base = alt.Chart(_table(rows, columns)).encode(x=x, y=y, order="order:Q")
+
+    path = base.mark_line(color=COLORS["teal"], opacity=0.35)
+
+    dots = base.mark_circle(color=COLORS["teal"], size=45).encode(
+        opacity=alt.Opacity(
+            "recency:Q",
+            scale=alt.Scale(domain=[0, 1], range=[0.1, 0.9]),
+            legend=None,
         ),
-        layer="below",
-    )
-
-    fig.add_annotation(
-        x=(temp_min + temp_max) / 2,
-        y=hum_max,
-        text="Comfort zone",
-        showarrow=False,
-        yanchor="bottom",
-        font=dict(color=COLORS["green"]),
-    )
-
-    # Older readings are darker than recent readings.
-    fig.add_trace(
-        go.Scatter(
-            x=temperatures,
-            y=humidity,
-            mode="lines+markers",
-            name="Recent readings",
-            line=dict(
-                color="rgba(100,213,209,0.35)",
-                width=1.5,
-            ),
-            marker=dict(
-                size=6,
-                color=list(range(len(trail))),
-                colorscale=[
-                    [0, COLORS["grid"]],
-                    [1, COLORS["teal"]],
-                ],
-                showscale=False,
-            ),
-            text=[parse_time(p["time"]).strftime("%d %b %H:%M") for p in trail],
-            hovertemplate=("%{text}<br>%{x:.1f} °C<br>%{y:.1f}% humidity<extra>Reading</extra>"),
-        )
-    )
-
-    # Highlight Geralt's current position.
-    fig.add_trace(
-        go.Scatter(
-            x=[temperatures[-1]],
-            y=[humidity[-1]],
-            mode="markers",
-            name="Current position",
-            marker=dict(
-                color=COLORS["gold"],
-                size=14,
-                line=dict(
-                    color=COLORS["text"],
-                    width=2,
-                ),
-            ),
-            hovertemplate=("%{x:.1f} °C<br>%{y:.1f}% humidity<extra>Current</extra>"),
-        )
-    )
-
-    fig.update_xaxes(
-        range=[
-            min(temp_min, min(temperatures)) - 2,
-            max(temp_max, max(temperatures)) + 2,
+        tooltip=[
+            "when:N",
+            alt.Tooltip("temperature:Q", format=".1f"),
+            alt.Tooltip("humidity:Q", format=".1f"),
         ],
     )
 
-    fig.update_yaxes(
-        range=[
-            max(0, min(hum_min, min(humidity)) - 5),
-            min(100, max(hum_max, max(humidity)) + 7),
-        ],
-    )
-
-    return fig
-
-
-# Adding lightning graph
-
-
-def fig_daily_light(snapshot, analysis=None):
-    """Display daylight, night periods and the ideal light level."""
-    fig = create_figure(
-        "Daily Light Cycle",
-        "Simulated time",
-        "Light (lux)",
-    )
-
-    points = snapshot["points"]
-
-    if not points:
-        return empty_figure(fig, "Waiting for light readings")
-
-    times = [parse_time(p["time"]) for p in points]
-    light = [p["light"] for p in points]
-
-    start = times[0]
-    end = times[-1]
-
-    day = start.replace(
-        hour=0,
-        minute=0,
-        second=0,
-        microsecond=0,
-    )
-
-    # Highlight night periods and daytime light requirements.
-    while day <= end:
-        dawn = day + timedelta(hours=min(LAMP_HOURS))
-        dusk = day + timedelta(hours=max(LAMP_HOURS) + 1)
-
-        night_periods = [
-            (day, dawn),
-            (dusk, day + timedelta(days=1)),
-        ]
-
-        for night_start, night_end in night_periods:
-            left = max(night_start, start)
-            right = min(night_end, end)
-
-            if left < right:
-                fig.add_vrect(
-                    x0=left,
-                    x1=right,
-                    fillcolor=COLORS["blue"],
-                    opacity=0.12,
-                    line_width=0,
-                    layer="below",
-                )
-
-        # Ideal light level applies only during daylight.
-        if max(dawn, start) < min(dusk, end):
-            fig.add_shape(
-                type="line",
-                x0=max(dawn, start),
-                x1=min(dusk, end),
-                y0=COMFORT["light"][0],
-                y1=COMFORT["light"][0],
-                line=dict(
-                    color=COLORS["green"],
-                    dash="dash",
-                    width=2,
-                ),
-            )
-
-        day += timedelta(days=1)
-
-    fig.add_trace(
-        go.Scatter(
-            x=times,
-            y=light,
-            name="Light intensity",
-            mode="lines" if len(points) > 1 else "markers",
-            fill="tozeroy",
-            fillcolor="rgba(229,188,113,0.18)",
-            line=dict(
-                color=COLORS["gold"],
-                width=3,
-            ),
-            hovertemplate="%{y:,.0f} lux<extra>Light</extra>",
+    latest = (
+        alt.Chart(_table(rows[-1:], columns))
+        .mark_circle(
+            color=COLORS["gold"],
+            size=140,
+            stroke=COLORS["text"],
+            strokeWidth=1.5,
+        )
+        .encode(
+            x=x,
+            y=y,
+            tooltip=["when:N", "temperature:Q", "humidity:Q"],
         )
     )
 
-    fig.update_xaxes(tickformat="%d %b %H:%M")
-    fig.update_yaxes(rangemode="tozero")
-
-    return fig
-
-
-# adding soil moisture forecast
-def fig_soil(snapshot, analysis=None):
-    """Display soil moisture, comfort range and drying forecast."""
-    fig = create_figure(
-        "Soil Moisture & Water Forecast",
-        "Simulated time",
-        "Soil moisture (%)",
-    )
-
-    points = snapshot["points"]
-
-    if not points:
-        return empty_figure(fig, "Waiting for soil readings")
-
-    times = [parse_time(p["time"]) for p in points]
-    moisture = [p["soil_moisture"] for p in points]
-
-    low, high = COMFORT["soil_moisture"]
-
-    # Ideal soil moisture range.
-    fig.add_hrect(
-        y0=low,
-        y1=high,
-        fillcolor=COLORS["green"],
-        opacity=0.15,
-        line_width=0,
-        layer="below",
-    )
-
-    # Critical moisture threshold.
-    fig.add_hline(
-        y=THIRSTY,
-        line_color=COLORS["red"],
-        line_dash="dot",
-        annotation_text="Thirsty threshold",
-        annotation_position="bottom left",
-    )
-
-    # Actual sensor readings.
-    fig.add_trace(
-        go.Scatter(
-            x=times,
-            y=moisture,
-            name="Soil moisture",
-            mode="lines" if len(points) > 1 else "markers",
-            line=dict(
-                color=COLORS["teal"],
-                width=3,
-            ),
-            hovertemplate="%{y:.1f}%<extra>Soil moisture</extra>",
-        )
-    )
-
-    forecast = (analysis or {}).get("soil_forecast", {})
-    fitted = forecast.get("fitted", [])
-
-    # Historical linear fits calculated by the analysis module.
-    if len(fitted) == len(points) and any(value is not None for value in fitted):
-        fit_times = []
-        fit_values = []
-
-        for i, value in enumerate(fitted):
-            # Do not connect separate drying periods.
-            if i > 0 and moisture[i] - moisture[i - 1] > SOIL_JUMP:
-                fit_times.append(times[i])
-                fit_values.append(None)
-
-            fit_times.append(times[i])
-            fit_values.append(value)
-
-        fig.add_trace(
-            go.Scatter(
-                x=fit_times,
-                y=fit_values,
-                name="Linear drying fit",
-                mode="lines",
-                connectgaps=False,
-                line=dict(
-                    color=COLORS["blue"],
-                    dash="dash",
-                    width=2,
-                ),
-            )
-        )
-
-    hours = forecast.get("hours_to_thirsty")
-    slope = forecast.get("slope_per_hour")
-
-    # Project future moisture, assuming no additional watering.
-    if (
-        hours is not None
-        and hours > 0
-        and slope is not None
-        and slope < 0
-        and fitted
-        and fitted[-1] is not None
-    ):
-        horizon = min(hours, 24)
-        future_time = times[-1] + timedelta(hours=horizon)
-        future_moisture = fitted[-1] + slope * horizon
-
-        fig.add_trace(
-            go.Scatter(
-                x=[times[-1], future_time],
-                y=[fitted[-1], future_moisture],
-                name="Forecast (up to 24h)",
-                mode="lines+markers",
-                line=dict(
-                    color=COLORS["gold"],
-                    dash="dot",
-                    width=3,
-                ),
-            )
-        )
-
-    fig.update_xaxes(tickformat="%d %b %H:%M")
-    fig.update_yaxes(range=[0, 100])
-    fig.update_layout(hovermode="x unified")
-
-    return fig
-
-
-# adding event effects graph
-def fig_event_effects(snapshot, analysis=None):
-    """Compare Geralt's average mood before and after events."""
-    fig = create_figure(
-        "Mood Before & After Events",
-        "Average mood (0–100)",
-        "",
-        height=400,
-    )
-
-    effects = (analysis or {}).get("event_effects", [])
-
-    # Only include events with enough observations on both sides.
-    valid = [
-        event
-        for event in effects
-        if event["mood_before"] is not None and event["mood_after"] is not None
-    ]
-
-    if not valid:
-        return empty_figure(
-            fig,
-            "Not enough before/after observations yet",
-        )
-
-    # Sort by the absolute change in mood.
-    valid.sort(
-        key=lambda event: abs(event["mood_after"] - event["mood_before"]),
-        reverse=True,
-    )
-
-    labels = [
-        EVENT_NAMES.get(
-            event["kind"],
-            event["kind"].replace("_", " ").title(),
-        )
-        for event in valid
-    ]
-
-    before = [event["mood_before"] for event in valid]
-    after = [event["mood_after"] for event in valid]
-
-    changes = [round(event["mood_after"] - event["mood_before"], 1) for event in valid]
-
-    fig.add_trace(
-        go.Bar(
-            x=before,
-            y=labels,
-            orientation="h",
-            name="Before",
-            marker_color=COLORS["blue"],
-            hovertemplate="%{x:.1f} pts<extra>Before</extra>",
-        )
-    )
-
-    fig.add_trace(
-        go.Bar(
-            x=after,
-            y=labels,
-            orientation="h",
-            name="After",
-            marker_color=COLORS["green"],
-            customdata=changes,
-            hovertemplate=(
-                "%{x:.1f} pts<br>Mood change: %{customdata:+.1f} pts<extra>After</extra>"
-            ),
-        )
-    )
-
-    fig.update_layout(
-        title=(
-            "Mood Before & After Events"
-            f"<br><sup>{EFFECT_WINDOW_MINUTES:g}-minute windows "
-            "before and after each event</sup>"
+    return _style(
+        alt.layer(
+            box,
+            path,
+            dots,
+            latest,
+            _message(not trail, "Waiting for climate readings"),
         ),
-        barmode="group",
-        height=max(370, 140 + 45 * len(valid)),
-        margin=dict(l=150, r=25, t=90, b=55),
+        "Climate Comfort Map",
+        "Green zone = comfort · gold dot = latest reading",
     )
 
-    fig.update_xaxes(range=[0, 100])
-    fig.update_yaxes(
-        autorange="reversed",
-        showgrid=False,
-        automargin=True,
-    )
 
-    return fig
-
-
-# Corelation heatmap
-def fig_correlations(snapshot, analysis=None):
-    """Visualise correlations between all measured metrics."""
-    method = "Spearman" if CORRELATION_METHOD == "ranked" else "Pearson"
-
-    fig = create_figure(
-        f"{method} Correlation Matrix",
-        height=450,
-    )
-
-    correlations = (analysis or {}).get("correlations", {})
-
-    metrics = correlations.get("metrics", [])
-    matrix = correlations.get("matrix", [])
-
-    if not metrics or not matrix or not any(value is not None for row in matrix for value in row):
-        return empty_figure(
-            fig,
-            "Not enough variation for correlation analysis",
-        )
-
-    metric_labels = {
-        "soil_moisture": "Soil moisture",
-        "light": "Light",
-        "air_temperature": "Temperature",
-        "air_humidity": "Humidity",
-        "mood": "Mood",
-        "health": "Health",
-        "toxicity": "Toxicity",
-    }
-
-    labels = [metric_labels.get(metric, metric) for metric in metrics]
-
-    annotations = [[f"{value:.2f}" if value is not None else "" for value in row] for row in matrix]
-
-    fig.add_trace(
-        go.Heatmap(
-            x=labels,
-            y=labels,
-            z=matrix,
-            zmin=-1,
-            zmax=1,
-            zmid=0,
-            colorscale=[
-                [0, "#CB736B"],
-                [0.5, "#273A37"],
-                [1, "#409B83"],
-            ],
-            text=annotations,
-            texttemplate="%{text}",
-            textfont=dict(
-                size=11,
-                color=COLORS["text"],
-            ),
-            xgap=2,
-            ygap=2,
-            hoverongaps=False,
-            colorbar=dict(
-                title="r",
-                tickvals=[-1, 0, 1],
-                thickness=12,
-            ),
-            hovertemplate=("%{y} × %{x}<br>Correlation: %{z:.2f}<extra></extra>"),
-        )
-    )
-
-    fig.update_layout(
-        title=(
-            f"{method} Correlation Matrix<br><sup>Blank cells indicate undefined correlations</sup>"
-        ),
-        margin=dict(l=110, r=25, t=85, b=100),
-    )
-
-    fig.update_xaxes(
-        tickangle=-35,
-        showgrid=False,
-    )
-
-    fig.update_yaxes(
-        autorange="reversed",
-        showgrid=False,
-    )
-
-    return fig
-
-
-def fig_needs_radar(snapshot, analysis=None):
-    """Compare current plant conditions with ideal conditions."""
-    fig = create_figure("Geralt's Care Needs", height=380)
-
-    if not snapshot["points"]:
-        return empty_figure(fig, "Waiting for measurements")
-
-    point = snapshot["points"][-1]
-    daytime = parse_time(point["time"]).hour in LAMP_HOURS
+def fig_care_needs(snapshot, analysis=None):
+    points = snapshot["points"]
 
     metrics = [
         "soil_moisture",
@@ -724,61 +394,422 @@ def fig_needs_radar(snapshot, analysis=None):
         "toxicity",
     ]
 
-    categories = [
+    labels = [
         "Water",
         "Light",
-        "Air",
+        "Air humidity",
         "Temperature",
         "Fertiliser safety",
     ]
 
-    scores = []
+    rows = []
 
-    for metric in metrics:
-        if metric == "light" and not daytime:
-            score = 100
-        else:
-            score = desirability(metric, point[metric]) * 100
+    if points:
+        p = points[-1]
+        daytime = parse_time(p["time"]).hour in LAMP_HOURS
 
-        scores.append(round(score, 1))
+        for metric, label in zip(metrics, labels):
+            score = (
+                100 if metric == "light" and not daytime else 100 * desirability(metric, p[metric])
+            )
+            band = "Poor" if score < 40 else "Fair" if score < 80 else "Good"
+            rows.append(
+                {
+                    "need": label,
+                    "score": round(score, 1),
+                    "rating": band,
+                    "reading": p[metric],
+                }
+            )
 
-    categories.append(categories[0])
-    scores.append(scores[0])
-
-    fig.add_trace(
-        go.Scatterpolar(
-            r=[100] * len(categories),
-            theta=categories,
-            name="Ideal",
-            mode="lines",
-            line=dict(color="#A6BBB1", dash="dot"),
+    bars = (
+        alt.Chart(_table(rows, ["need", "score", "rating", "reading"]))
+        .mark_bar(
+            cornerRadiusEnd=4,
+            size=22,
         )
-    )
-
-    fig.add_trace(
-        go.Scatterpolar(
-            r=scores,
-            theta=categories,
-            name="Current conditions",
-            fill="toself",
-            fillcolor="rgba(100,213,209,0.25)",
-            line=dict(color=COLORS["teal"], width=3),
-            hovertemplate="%{theta}: %{r:.1f}/100<extra>Score</extra>",
-        )
-    )
-
-    fig.update_layout(
-        polar=dict(
-            bgcolor=COLORS["plot"],
-            radialaxis=dict(
-                visible=True,
-                range=[0, 100],
-                gridcolor=COLORS["grid"],
-                tickvals=[25, 50, 75, 100],
+        .encode(
+            y=alt.Y("need:N", sort=labels, title=None),
+            x=alt.X(
+                "score:Q",
+                scale=SCORE,
+                title="Model desirability (0–100)",
             ),
-            angularaxis=dict(gridcolor=COLORS["grid"]),
-        ),
-        margin=dict(l=95, r=95, t=80, b=35),
+            color=alt.Color(
+                "rating:N",
+                scale=alt.Scale(
+                    domain=["Poor", "Fair", "Good"],
+                    range=[
+                        COLORS["red"],
+                        COLORS["gold"],
+                        COLORS["green"],
+                    ],
+                ),
+            ),
+            tooltip=[
+                "need:N",
+                alt.Tooltip("score:Q", format=".1f"),
+                "rating:N",
+                "reading:Q",
+            ],
+        )
     )
 
-    return fig
+    return _style(
+        alt.layer(bars, _message(not points, "Waiting for readings")),
+        "Geralt's Care Needs",
+        "100 = ideal · light has no penalty at night",
+    )
+
+
+def fig_daily_light(snapshot, analysis=None):
+    points = snapshot["points"]
+
+    rows = [
+        {
+            "time": _time(p["time"]),
+            "when": _when(p["time"]),
+            "light": p["light"],
+        }
+        for p in points
+    ]
+
+    nights, targets = [], []
+
+    if points:
+        start, end = rows[0]["time"], rows[-1]["time"]
+        day = start.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        while day <= end:
+            dawn = day + timedelta(hours=min(LAMP_HOURS))
+            dusk = day + timedelta(hours=max(LAMP_HOURS) + 1)
+
+            for a, b in (
+                (day, dawn),
+                (dusk, day + timedelta(days=1)),
+            ):
+                if max(a, start) < min(b, end):
+                    nights.append(
+                        {
+                            "start": max(a, start),
+                            "end": min(b, end),
+                        }
+                    )
+
+            if max(dawn, start) < min(dusk, end):
+                targets.append(
+                    {
+                        "start": max(dawn, start),
+                        "end": min(dusk, end),
+                        "lux": COMFORT["light"][0],
+                    }
+                )
+
+            day += timedelta(days=1)
+
+    shade = (
+        alt.Chart(_table(nights, ["start", "end"]))
+        .mark_rect(color=COLORS["blue"], opacity=0.12)
+        .encode(x=_time_x("start"), x2="end:T")
+    )
+
+    scale = alt.Scale(
+        zero=True,
+        domain={"unionWith": [0, COMFORT["light"][0]]},
+    )
+
+    target = (
+        alt.Chart(_table(targets, ["start", "end", "lux"]))
+        .mark_rule(
+            color=COLORS["green"],
+            strokeDash=[5, 4],
+            strokeWidth=2,
+        )
+        .encode(
+            x=_time_x("start"),
+            x2="end:T",
+            y=alt.Y("lux:Q", scale=scale),
+        )
+    )
+
+    base = alt.Chart(_table(rows, ["time", "when", "light"])).encode(
+        x=_time_x(),
+        y=alt.Y("light:Q", scale=scale, title="Light (lux)"),
+        tooltip=["when:N", alt.Tooltip("light:Q", format=",.0f")],
+    )
+
+    chart = alt.layer(
+        shade,
+        target,
+        base.mark_area(color=COLORS["gold"], opacity=0.15),
+        base.mark_line(color=COLORS["gold"], strokeWidth=2.5, point=True),
+        base.mark_point(opacity=0, size=80),
+        _message(not points, "Waiting for light readings"),
+    )
+
+    return _style(
+        chart,
+        "Daily Light Cycle",
+        "Blue shading = night · dashed line = daytime target",
+    )
+
+
+def fig_soil(snapshot, analysis=None):
+    points = snapshot["points"]
+    low, high = COMFORT["soil_moisture"]
+
+    forecast = (analysis or {}).get("soil_forecast", {})
+    fitted = forecast.get("fitted", [])
+
+    rows = []
+    segment = 0
+
+    for i, p in enumerate(points):
+        if i and p["soil_moisture"] - points[i - 1]["soil_moisture"] > SOIL_JUMP:
+            segment += 1
+
+        common = {
+            "time": _time(p["time"]),
+            "when": _when(p["time"]),
+        }
+
+        rows.append(
+            {
+                **common,
+                "value": p["soil_moisture"],
+                "series": "Soil moisture",
+                "segment": "actual",
+            }
+        )
+
+        if len(fitted) == len(points) and fitted[i] is not None:
+            rows.append(
+                {
+                    **common,
+                    "value": fitted[i],
+                    "series": "Drain fit",
+                    "segment": f"fit-{segment}",
+                }
+            )
+
+    hours = forecast.get("hours_to_thirsty")
+    slope = forecast.get("slope_per_hour")
+
+    if (
+        points
+        and hours is not None
+        and hours > 0
+        and slope is not None
+        and slope < 0
+        and fitted
+        and fitted[-1] is not None
+    ):
+        start = _time(points[-1]["time"])
+        horizon = min(hours, 24)
+
+        for offset in (0, horizon):
+            at = start + timedelta(hours=offset)
+
+            rows.append(
+                {
+                    "time": at,
+                    "when": at.strftime("%d %b %H:%M UTC"),
+                    "value": fitted[-1] + slope * offset,
+                    "series": "Forecast",
+                    "segment": "future",
+                }
+            )
+
+    band = (
+        alt.Chart(_table([{"low": low, "high": high}], ["low", "high"]))
+        .mark_rect(color=COLORS["green"], opacity=0.12)
+        .encode(y=alt.Y("low:Q", scale=SCORE), y2="high:Q")
+    )
+
+    threshold = (
+        alt.Chart(_table([{"threshold": THIRSTY}], ["threshold"]))
+        .mark_rule(
+            color=COLORS["red"],
+            strokeDash=[3, 4],
+            strokeWidth=2,
+        )
+        .encode(y=alt.Y("threshold:Q", scale=SCORE))
+    )
+
+    series = ["Soil moisture", "Drain fit", "Forecast"]
+
+    base = alt.Chart(_table(rows, ["time", "when", "value", "series", "segment"])).encode(
+        x=_time_x(),
+        y=alt.Y("value:Q", title="Moisture (%)", scale=SCORE),
+        color=alt.Color(
+            "series:N",
+            scale=alt.Scale(
+                domain=series,
+                range=[
+                    COLORS["teal"],
+                    COLORS["blue"],
+                    COLORS["gold"],
+                ],
+            ),
+        ),
+        strokeDash=alt.StrokeDash(
+            "series:N",
+            scale=alt.Scale(
+                domain=series,
+                range=[[1, 0], [5, 4], [2, 4]],
+            ),
+            legend=None,
+        ),
+        detail="segment:N",
+        tooltip=[
+            "when:N",
+            "series:N",
+            alt.Tooltip("value:Q", format=".1f"),
+        ],
+    )
+
+    chart = alt.layer(
+        band,
+        threshold,
+        base.mark_line(strokeWidth=2.5, point=True),
+        base.mark_point(size=80, opacity=0),
+        _message(not points, "Waiting for soil readings"),
+    )
+
+    return _style(
+        chart,
+        "Soil Moisture & Water Forecast",
+        "Green = comfort · red = thirsty · forecast up to 24h",
+    )
+
+
+def fig_event_effects(snapshot, analysis=None):
+    rows = []
+
+    for event in (analysis or {}).get("event_effects", []):
+        before = event["mood_before"]
+        after = event["mood_after"]
+
+        if before is None or after is None:
+            continue
+
+        for phase, score in (("Before", before), ("After", after)):
+            rows.append(
+                {
+                    "event": EVENT_NAMES.get(event["kind"], event["kind"]),
+                    "phase": phase,
+                    "score": score,
+                    "change": after - before,
+                    "magnitude": abs(after - before),
+                }
+            )
+
+    data = _table(rows, ["event", "phase", "score", "change", "magnitude"])
+
+    bars = (
+        alt.Chart(data)
+        .mark_bar(cornerRadiusEnd=3)
+        .encode(
+            y=alt.Y(
+                "event:N",
+                title=None,
+                sort=alt.SortField(field="magnitude", order="descending"),
+            ),
+            yOffset=alt.YOffset("phase:N", sort=["Before", "After"]),
+            x=alt.X(
+                "score:Q",
+                title="Average mood (0–100)",
+                scale=SCORE,
+            ),
+            color=alt.Color(
+                "phase:N",
+                scale=alt.Scale(
+                    domain=["Before", "After"],
+                    range=[COLORS["blue"], COLORS["green"]],
+                ),
+            ),
+            tooltip=[
+                "event:N",
+                "phase:N",
+                alt.Tooltip("score:Q", format=".1f"),
+                alt.Tooltip("change:Q", format="+.1f"),
+            ],
+        )
+    )
+
+    return _style(
+        alt.layer(
+            bars,
+            _message(not rows, "Waiting for complete event windows"),
+        ),
+        "Mood Before & After Events",
+        f"{EFFECT_WINDOW_MINUTES:g}-minute windows · association, not causation",
+    )
+
+
+def fig_correlations(snapshot, analysis=None):
+    result = (analysis or {}).get("correlations", {})
+    matrix = result.get("matrix", [])
+    metrics = result.get("metrics", [])
+
+    values = {(a, b): matrix[i][j] for i, a in enumerate(metrics) for j, b in enumerate(metrics)}
+
+    labels = [LABELS[m] for m in METRICS]
+    rows = []
+
+    for a in METRICS:
+        for b in METRICS:
+            value = values.get((a, b))
+
+            rows.append(
+                {
+                    "row": LABELS[a],
+                    "column": LABELS[b],
+                    "defined": value is not None,
+                    "value": value if value is not None else 0,
+                    "label": f"{value:.2f}" if value is not None else "N/A",
+                }
+            )
+
+    base = alt.Chart(_table(rows, ["row", "column", "defined", "value", "label"])).encode(
+        x=alt.X(
+            "column:N",
+            title=None,
+            sort=labels,
+            axis=alt.Axis(labelAngle=-35),
+        ),
+        y=alt.Y("row:N", title=None, sort=labels),
+        tooltip=["row:N", "column:N", "label:N"],
+    )
+
+    cells = base.mark_rect(
+        stroke=COLORS["plot"],
+        strokeWidth=2,
+    ).encode(
+        color=alt.condition(
+            "datum.defined",
+            alt.Color(
+                "value:Q",
+                title="r",
+                scale=alt.Scale(
+                    domain=[-1, 0, 1],
+                    range=["#CB736B", "#273A37", "#409B83"],
+                ),
+            ),
+            alt.value(COLORS["grid"]),
+        ),
+    )
+
+    text = base.mark_text(
+        color=COLORS["text"],
+        fontSize=11,
+    ).encode(text="label:N")
+
+    method = "Spearman" if CORRELATION_METHOD == "ranked" else "Pearson"
+
+    return _style(
+        alt.layer(cells, text),
+        f"{method} Correlation Matrix",
+        "N/A = undefined correlation",
+        310,
+    )

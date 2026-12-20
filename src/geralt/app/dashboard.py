@@ -188,34 +188,52 @@ def _toggle_changed(toggle: str, commands: Path, enabled: bool) -> None:
         st.session_state.issued_id = command["id"]
 
 
+def _command_target(snapshot: dict) -> tuple[Path, bool, str]:
+    """Return the command file, enabled state and disabled reason."""
+    if snapshot.get("source_mode") == "demo":
+        return sandbox.DEMO_COMMANDS, True, ""
+
+    enabled, reason = controls_enabled(snapshot, datetime.now(timezone.utc))
+
+    return Path(path).parent / "commands.jsonl", enabled, reason
+
+
+def _send(snapshot: dict, action: str, **fields) -> None:
+    """Send a command from a control or recommendation button."""
+    commands, enabled, _ = _command_target(snapshot)
+
+    if not enabled:
+        return
+
+    command = append_command(commands, action, **fields)
+    st.session_state.issued_id = command["id"]
+    st.session_state.drawn_issued_id = command["id"]
+
+    st.rerun()
+
+
 def _controls(snapshot: dict) -> None:
     st.subheader("ᚹ Care controls")
+
     demo = snapshot.get("source_mode") == "demo"
+    commands, enabled, reason = _command_target(snapshot)
+
     if demo:
-        enabled, reason = True, ""
-        commands = sandbox.DEMO_COMMANDS
         st.caption("Demo sandbox: clicks are written to output/demo/commands.jsonl.")
-    else:
-        enabled, reason = controls_enabled(snapshot, datetime.now(timezone.utc))
-        commands = Path(path).parent / "commands.jsonl"
+
     if not enabled:
         st.caption(reason)
 
-    def send(action: str, **fields) -> None:
-        st.session_state.issued_id = append_command(commands, action, **fields)["id"]
-        if demo:  # the sandbox applies it at once; redraw so the click shows now
-            st.rerun(scope="fragment")
-
     st.caption("Automation: auto-water · Aard opens the window · Igni lights the lamp")
+
     for toggle, label in TOGGLE_LABELS.items():
         key = f"cmd_{toggle}"
         on = snapshot["toggles"][toggle]
-        # The snapshot is the source of truth (spec §5.2). Follow it whenever it changes,
-        # but not while a click is still waiting for the collector, so the switch
-        # never jumps back under the user's finger.
+
         if key not in st.session_state or st.session_state.get(f"synced_{key}") != on:
             st.session_state[key] = on
             st.session_state[f"synced_{key}"] = on
+
         st.toggle(
             label,
             key=key,
@@ -224,7 +242,9 @@ def _controls(snapshot: dict) -> None:
             on_change=_toggle_changed,
             args=(toggle, commands, enabled),
         )
+
     st.caption("Actions: Swallow fertilises · Yrden banishes pests · Quen revives")
+
     for action, label, icon in ACTION_BUTTONS:
         clicked = st.button(
             label,
@@ -234,8 +254,10 @@ def _controls(snapshot: dict) -> None:
             help=reason or None,
             width="stretch",
         )
+
         if clicked and enabled:
-            send(action)
+            _send(snapshot, action)
+
     if demo and st.button(
         "ᛟ Reset the demo",
         key="demo_reset",
@@ -245,16 +267,68 @@ def _controls(snapshot: dict) -> None:
     ):
         sandbox.reset_sandbox(sandbox.DEMO_COMMANDS)
         st.session_state.issued_id = None
-        st.rerun(scope="fragment")
+        st.session_state.drawn_issued_id = None
+        st.rerun()
 
     issued = st.session_state.get("issued_id")
+
     if issued and snapshot.get("last_command_id") != issued:
         st.caption("⏳ Waiting for the collector to apply your last command…")
 
 
+def _fix_for(notice: dict, toggles: dict) -> tuple[str, str, str, dict] | None:
+    """Return an available action that can help with the notice."""
+    metric, value = notice["metric"], notice["value"]
+    low, high = COMFORT["soil_moisture"]
+
+    if metric == "pests":
+        return (
+            "ᛃ Yrden · Banish pests",
+            ":material/pest_control:",
+            "banish_pests",
+            {},
+        )
+
+    if metric in ("hot_dry", "salty_dry") or (
+        metric == "soil_moisture" and value is not None and value < low
+    ):
+        return "Water now", ":material/water_drop:", "water_now", {}
+
+    wet = metric == "cold_wet" or (metric == "soil_moisture" and value is not None and value > high)
+
+    if wet and toggles["auto_water"]:
+        fields = {"toggle": "auto_water", "enabled": False}
+        return (
+            "Stop auto-water",
+            ":material/format_color_reset:",
+            "set_toggle",
+            fields,
+        )
+
+    if metric == "air_temperature" and not toggles["auto_window"]:
+        fields = {"toggle": "auto_window", "enabled": True}
+        return (
+            "ᚨ Aard · Auto-window on",
+            ":material/air:",
+            "set_toggle",
+            fields,
+        )
+
+    if metric == "light" and not toggles["grow_lamp"]:
+        fields = {"toggle": "grow_lamp", "enabled": True}
+        return (
+            "ᛁ Igni · Lamp on",
+            ":material/lightbulb:",
+            "set_toggle",
+            fields,
+        )
+
+    return None
+
+
 def _current_conditions(snapshot: dict) -> None:
-    """Display the latest environmental readings and care notices."""
-    st.subheader("ᚹ Current Conditions")
+    """Display environmental readings and actionable care recommendations."""
+    st.subheader("ᛉ Current Conditions")
 
     point = snapshot["points"][-1]
     daytime = parse_time(point["time"]).hour in LAMP_HOURS
@@ -293,7 +367,6 @@ def _current_conditions(snapshot: dict) -> None:
                 else:
                     st.markdown(f":orange[{status}]")
 
-    # Use the existing health model for care recommendations.
     conditions = {
         **point,
         "pests": snapshot["state"]["pests"],
@@ -303,16 +376,56 @@ def _current_conditions(snapshot: dict) -> None:
     try:
         assessment = assess(conditions)
         notices = assessment.get("notices", [])
+        _, enabled, reason = _command_target(snapshot)
 
-        with st.expander("Care recommendations", expanded=True):
+        with st.container(border=True):
+            st.markdown("**Care recommendations**")
+
             if not notices:
                 st.success("All conditions are satisfactory.")
-            else:
-                for notice in notices:
-                    if notice["severity"] == "bad":
-                        st.error(notice["text"])
-                    else:
-                        st.info(notice["text"])
+
+            shown_buttons = set()
+
+            for notice in notices:
+                message = notice["text"]
+                message = message[:1].upper() + message[1:]
+
+                show_notice = st.error if notice["severity"] == "bad" else st.warning
+
+                fix = _fix_for(notice, snapshot["toggles"])
+
+                if fix is None:
+                    show_notice(message)
+                    continue
+
+                label, icon, action, fields = fix
+
+                key = f"recommend_{action}"
+
+                if "toggle" in fields:
+                    key += f"_{fields['toggle']}"
+
+                if key in shown_buttons:
+                    show_notice(message)
+                    continue
+
+                shown_buttons.add(key)
+
+                left, right = st.columns([3, 1], vertical_alignment="center")
+
+                with left:
+                    show_notice(message)
+
+                with right:
+                    if st.button(
+                        label,
+                        key=key,
+                        icon=icon,
+                        disabled=not enabled,
+                        help=reason or None,
+                        width="stretch",
+                    ):
+                        _send(snapshot, action, **fields)
 
     except Exception as error:
         st.warning(f"Care assessment unavailable: {error}")
@@ -375,12 +488,11 @@ def _charts(snapshot: dict, analysis: dict | None) -> None:
         try:
             figure = getattr(figures, name)(snapshot, analysis)
 
-            st.plotly_chart(
+            st.altair_chart(
                 figure,
                 key=f"chart_{name}",
                 theme=None,
                 width="stretch",
-                config={"displaylogo": False},
             )
 
         except Exception as error:
@@ -420,41 +532,77 @@ def _journal(snapshot: dict) -> None:
         st.caption("No events yet.")
 
 
+HISTORY_SECONDS = 5
+
+
+def _shown_snapshot() -> dict | None:
+    """Return the last good snapshot with the demo sandbox applied."""
+    snapshot = st.session_state.last_good
+
+    if snapshot is not None and snapshot.get("source_mode") == "demo":
+        snapshot = sandbox.load_sandbox(snapshot, sandbox.DEMO_COMMANDS)
+
+    if snapshot is None or not snapshot["points"]:
+        return None
+
+    return snapshot
+
+
 @st.fragment(run_every=None if paused else refresh)
 def view() -> None:
+    issued = st.session_state.get("issued_id")
+
+    if issued != st.session_state.get("drawn_issued_id"):
+        st.session_state.drawn_issued_id = issued
+        st.rerun()
+
     if path is None:
         st.info("Paste the path of a session's latest.json, or pick the demo.")
         return
+
     if not paused or st.session_state.last_good is None:
         try:
             st.session_state.last_good = read_geralt_snapshot(path)
             st.session_state.read_problem = None
         except (OSError, ValueError) as error:
             st.session_state.read_problem = str(error)
-    snapshot = st.session_state.last_good
-    if snapshot is not None and snapshot.get("source_mode") == "demo":
-        snapshot = sandbox.load_sandbox(snapshot, sandbox.DEMO_COMMANDS)
+
     if st.session_state.read_problem:
         st.warning(
             "Snapshot unavailable; showing the last good one. " + st.session_state.read_problem
         )
+
+    snapshot = _shown_snapshot()
+
     if snapshot is None:
-        st.info("No snapshot yet. Start the collector or pick the demo.")
-        return
-    if not snapshot["points"]:
-        st.info("The collector has not produced any measurements yet.")
+        if st.session_state.last_good is None:
+            st.info("No snapshot yet. Start the collector or pick the demo.")
+        else:
+            st.info("The collector has not produced any measurements yet.")
         return
 
     left, right = st.columns([3, 2], gap="large")
+
     with left:
         _card(snapshot)
+
     with right:
         _controls(snapshot)
 
     _current_conditions(snapshot)
+
+
+@st.fragment(run_every=None if paused else max(refresh, HISTORY_SECONDS))
+def history() -> None:
+    snapshot = _shown_snapshot() if path is not None else None
+
+    if snapshot is None:
+        return
+
     analysis = _analysis(snapshot)
     _charts(snapshot, analysis)
     _journal(snapshot)
 
 
 view()
+history()
