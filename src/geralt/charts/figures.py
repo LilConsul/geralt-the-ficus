@@ -4,11 +4,16 @@ from html import escape
 
 import plotly.graph_objects as go
 
-from geralt.core.contract import parse_time
+from geralt.analysis.health import desirability
+from geralt.core.contract import COMFORT, parse_time
 from geralt.persona.mood import mood_state
+from geralt.sim.model import LAMP_HOURS
 
-
-CHARTS = ["fig_timeline"]
+CHARTS = [
+    "fig_timeline",
+    "fig_comfort_map",
+    "fig_needs_radar",
+]
 
 COLORS = {
     "background": "#192825",
@@ -194,5 +199,121 @@ def fig_timeline(snapshot, analysis=None):
 
     fig.update_xaxes(tickformat="%d %b %H:%M")
     fig.update_layout(hovermode="x unified")
+
+    return fig
+
+
+# Adding needs radar
+def fig_comfort_map(snapshot, analysis=None):
+    """Visualise temperature and humidity with a fading trail."""
+    fig = create_figure(
+        "Climate Comfort Map",
+        "Temperature (°C)",
+        "Humidity (%)",
+    )
+
+    points = snapshot["points"]
+
+    if not points:
+        return empty_figure(fig, "Waiting for climate readings")
+
+    trail = points[-120:]
+
+    temperatures = [p["air_temperature"] for p in trail]
+    humidity = [p["air_humidity"] for p in trail]
+
+    temp_min, temp_max = COMFORT["air_temperature"]
+    hum_min, hum_max = COMFORT["air_humidity"]
+
+    # Highlight the ideal climate conditions.
+    fig.add_shape(
+        type="rect",
+        x0=temp_min,
+        x1=temp_max,
+        y0=hum_min,
+        y1=hum_max,
+        fillcolor=COLORS["green"],
+        opacity=0.15,
+        line=dict(
+            color=COLORS["green"],
+            dash="dot",
+        ),
+        layer="below",
+    )
+
+    fig.add_annotation(
+        x=(temp_min + temp_max) / 2,
+        y=hum_max,
+        text="Comfort zone",
+        showarrow=False,
+        yanchor="bottom",
+        font=dict(color=COLORS["green"]),
+    )
+
+    # Older readings are darker than recent readings.
+    fig.add_trace(go.Scatter(
+        x=temperatures,
+        y=humidity,
+        mode="lines+markers",
+        name="Recent readings",
+        line=dict(
+            color="rgba(100,213,209,0.35)",
+            width=1.5,
+        ),
+        marker=dict(
+            size=6,
+            color=list(range(len(trail))),
+            colorscale=[
+                [0, COLORS["grid"]],
+                [1, COLORS["teal"]],
+            ],
+            showscale=False,
+        ),
+        text=[
+            parse_time(p["time"]).strftime("%d %b %H:%M")
+            for p in trail
+        ],
+        hovertemplate=(
+            "%{text}<br>"
+            "%{x:.1f} °C<br>"
+            "%{y:.1f}% humidity"
+            "<extra>Reading</extra>"
+        ),
+    ))
+
+    # Highlight Geralt's current position.
+    fig.add_trace(go.Scatter(
+        x=[temperatures[-1]],
+        y=[humidity[-1]],
+        mode="markers",
+        name="Current position",
+        marker=dict(
+            color=COLORS["gold"],
+            size=14,
+            line=dict(
+                color=COLORS["text"],
+                width=2,
+            ),
+        ),
+        hovertemplate=(
+            "%{x:.1f} °C<br>"
+            "%{y:.1f}% humidity"
+            "<extra>Current</extra>"
+        ),
+    ))
+
+    fig.update_xaxes(
+        range=[
+            min(temp_min, min(temperatures)) - 2,
+            max(temp_max, max(temperatures)) + 2,
+        ],
+    )
+
+    fig.update_yaxes(
+        range=[
+            max(0, min(hum_min, min(humidity)) - 5),
+            min(100, max(hum_max, max(humidity)) + 7),
+        ],
+    )
 
     return fig
