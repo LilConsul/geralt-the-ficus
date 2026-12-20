@@ -49,5 +49,5 @@ def test_demo_tells_the_story():
     assert _point_at(demo, 13)["light"] > 5000
 
 
-def test_charts_are_empty_until_implemented():
-    assert CHARTS == []
+def test_charts_are_registered():
+    assert len(CHARTS) == 7

@@ -234,11 +234,7 @@ def test_dashboard_renders_all_charts(app):
     assert not app.exception
     assert len(app.get("plotly_chart")) == 7
 
-    assert not [
-        warning.value
-        for warning in app.warning
-        if "Chart " in warning.value
-    ]
+    assert not [warning.value for warning in app.warning if "Chart " in warning.value]
 
 
 CONTROL_KEYS = [

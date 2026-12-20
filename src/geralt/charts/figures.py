@@ -114,10 +114,7 @@ def fig_timeline(snapshot, analysis=None):
     mood = [p["mood"] for p in points]
     health = [p["health"] for p in points]
 
-    states = [
-        mood_state(p["mood"], p["health"] > 0)
-        for p in points
-    ]
+    states = [mood_state(p["mood"], p["health"] > 0) for p in points]
 
     # Highlight periods with the same mood state.
     start = times[0]
@@ -147,28 +144,29 @@ def fig_timeline(snapshot, analysis=None):
     )
 
     # Health history.
-    fig.add_trace(go.Scatter(
-        x=times,
-        y=health,
-        name="Health",
-        mode="lines" if len(points) > 1 else "markers",
-        line=dict(color=COLORS["green"], width=3),
-        hovertemplate="%{y:.1f} pts<extra>Health</extra>",
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=times,
+            y=health,
+            name="Health",
+            mode="lines" if len(points) > 1 else "markers",
+            line=dict(color=COLORS["green"], width=3),
+            hovertemplate="%{y:.1f} pts<extra>Health</extra>",
+        )
+    )
 
     # Mood history.
-    fig.add_trace(go.Scatter(
-        x=times,
-        y=mood,
-        name="Mood",
-        mode="lines" if len(points) > 1 else "markers",
-        line=dict(color=COLORS["gold"], width=3),
-        customdata=states,
-        hovertemplate=(
-            "%{y:.1f} pts · %{customdata}"
-            "<extra>Mood</extra>"
-        ),
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=times,
+            y=mood,
+            name="Mood",
+            mode="lines" if len(points) > 1 else "markers",
+            line=dict(color=COLORS["gold"], width=3),
+            customdata=states,
+            hovertemplate=("%{y:.1f} pts · %{customdata}<extra>Mood</extra>"),
+        )
+    )
 
     # Group events that occurred at the same time.
     events = {}
@@ -180,27 +178,24 @@ def fig_timeline(snapshot, analysis=None):
             kind = event["kind"].replace("_", " ").title()
             detail = escape(str(event.get("detail", "")))
 
-            events.setdefault(event_time, []).append(
-                f"{kind}: {detail}"
-            )
+            events.setdefault(event_time, []).append(f"{kind}: {detail}")
 
     if events:
-        fig.add_trace(go.Scatter(
-            x=list(events),
-            y=[105] * len(events),
-            mode="markers",
-            name="Events",
-            marker=dict(
-                color=COLORS["purple"],
-                size=10,
-                symbol="diamond",
-            ),
-            text=[
-                "<br>".join(details)
-                for details in events.values()
-            ],
-            hovertemplate="%{text}<extra>Event</extra>",
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=list(events),
+                y=[105] * len(events),
+                mode="markers",
+                name="Events",
+                marker=dict(
+                    color=COLORS["purple"],
+                    size=10,
+                    symbol="diamond",
+                ),
+                text=["<br>".join(details) for details in events.values()],
+                hovertemplate="%{text}<extra>Event</extra>",
+            )
+        )
 
     fig.update_yaxes(
         range=[0, 112],
@@ -261,56 +256,48 @@ def fig_comfort_map(snapshot, analysis=None):
     )
 
     # Older readings are darker than recent readings.
-    fig.add_trace(go.Scatter(
-        x=temperatures,
-        y=humidity,
-        mode="lines+markers",
-        name="Recent readings",
-        line=dict(
-            color="rgba(100,213,209,0.35)",
-            width=1.5,
-        ),
-        marker=dict(
-            size=6,
-            color=list(range(len(trail))),
-            colorscale=[
-                [0, COLORS["grid"]],
-                [1, COLORS["teal"]],
-            ],
-            showscale=False,
-        ),
-        text=[
-            parse_time(p["time"]).strftime("%d %b %H:%M")
-            for p in trail
-        ],
-        hovertemplate=(
-            "%{text}<br>"
-            "%{x:.1f} °C<br>"
-            "%{y:.1f}% humidity"
-            "<extra>Reading</extra>"
-        ),
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=temperatures,
+            y=humidity,
+            mode="lines+markers",
+            name="Recent readings",
+            line=dict(
+                color="rgba(100,213,209,0.35)",
+                width=1.5,
+            ),
+            marker=dict(
+                size=6,
+                color=list(range(len(trail))),
+                colorscale=[
+                    [0, COLORS["grid"]],
+                    [1, COLORS["teal"]],
+                ],
+                showscale=False,
+            ),
+            text=[parse_time(p["time"]).strftime("%d %b %H:%M") for p in trail],
+            hovertemplate=("%{text}<br>%{x:.1f} °C<br>%{y:.1f}% humidity<extra>Reading</extra>"),
+        )
+    )
 
     # Highlight Geralt's current position.
-    fig.add_trace(go.Scatter(
-        x=[temperatures[-1]],
-        y=[humidity[-1]],
-        mode="markers",
-        name="Current position",
-        marker=dict(
-            color=COLORS["gold"],
-            size=14,
-            line=dict(
-                color=COLORS["text"],
-                width=2,
+    fig.add_trace(
+        go.Scatter(
+            x=[temperatures[-1]],
+            y=[humidity[-1]],
+            mode="markers",
+            name="Current position",
+            marker=dict(
+                color=COLORS["gold"],
+                size=14,
+                line=dict(
+                    color=COLORS["text"],
+                    width=2,
+                ),
             ),
-        ),
-        hovertemplate=(
-            "%{x:.1f} °C<br>"
-            "%{y:.1f}% humidity"
-            "<extra>Current</extra>"
-        ),
-    ))
+            hovertemplate=("%{x:.1f} °C<br>%{y:.1f}% humidity<extra>Current</extra>"),
+        )
+    )
 
     fig.update_xaxes(
         range=[
@@ -327,6 +314,7 @@ def fig_comfort_map(snapshot, analysis=None):
     )
 
     return fig
+
 
 # Adding lightning graph
 
@@ -398,19 +386,21 @@ def fig_daily_light(snapshot, analysis=None):
 
         day += timedelta(days=1)
 
-    fig.add_trace(go.Scatter(
-        x=times,
-        y=light,
-        name="Light intensity",
-        mode="lines" if len(points) > 1 else "markers",
-        fill="tozeroy",
-        fillcolor="rgba(229,188,113,0.18)",
-        line=dict(
-            color=COLORS["gold"],
-            width=3,
-        ),
-        hovertemplate="%{y:,.0f} lux<extra>Light</extra>",
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=times,
+            y=light,
+            name="Light intensity",
+            mode="lines" if len(points) > 1 else "markers",
+            fill="tozeroy",
+            fillcolor="rgba(229,188,113,0.18)",
+            line=dict(
+                color=COLORS["gold"],
+                width=3,
+            ),
+            hovertemplate="%{y:,.0f} lux<extra>Light</extra>",
+        )
+    )
 
     fig.update_xaxes(tickformat="%d %b %H:%M")
     fig.update_yaxes(rangemode="tozero")
@@ -418,7 +408,7 @@ def fig_daily_light(snapshot, analysis=None):
     return fig
 
 
-#adding soil moisture forecast
+# adding soil moisture forecast
 def fig_soil(snapshot, analysis=None):
     """Display soil moisture, comfort range and drying forecast."""
     fig = create_figure(
@@ -457,25 +447,25 @@ def fig_soil(snapshot, analysis=None):
     )
 
     # Actual sensor readings.
-    fig.add_trace(go.Scatter(
-        x=times,
-        y=moisture,
-        name="Soil moisture",
-        mode="lines" if len(points) > 1 else "markers",
-        line=dict(
-            color=COLORS["teal"],
-            width=3,
-        ),
-        hovertemplate="%{y:.1f}%<extra>Soil moisture</extra>",
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=times,
+            y=moisture,
+            name="Soil moisture",
+            mode="lines" if len(points) > 1 else "markers",
+            line=dict(
+                color=COLORS["teal"],
+                width=3,
+            ),
+            hovertemplate="%{y:.1f}%<extra>Soil moisture</extra>",
+        )
+    )
 
     forecast = (analysis or {}).get("soil_forecast", {})
     fitted = forecast.get("fitted", [])
 
     # Historical linear fits calculated by the analysis module.
-    if len(fitted) == len(points) and any(
-        value is not None for value in fitted
-    ):
+    if len(fitted) == len(points) and any(value is not None for value in fitted):
         fit_times = []
         fit_values = []
 
@@ -488,18 +478,20 @@ def fig_soil(snapshot, analysis=None):
             fit_times.append(times[i])
             fit_values.append(value)
 
-        fig.add_trace(go.Scatter(
-            x=fit_times,
-            y=fit_values,
-            name="Linear drying fit",
-            mode="lines",
-            connectgaps=False,
-            line=dict(
-                color=COLORS["blue"],
-                dash="dash",
-                width=2,
-            ),
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=fit_times,
+                y=fit_values,
+                name="Linear drying fit",
+                mode="lines",
+                connectgaps=False,
+                line=dict(
+                    color=COLORS["blue"],
+                    dash="dash",
+                    width=2,
+                ),
+            )
+        )
 
     hours = forecast.get("hours_to_thirsty")
     slope = forecast.get("slope_per_hour")
@@ -517,17 +509,19 @@ def fig_soil(snapshot, analysis=None):
         future_time = times[-1] + timedelta(hours=horizon)
         future_moisture = fitted[-1] + slope * horizon
 
-        fig.add_trace(go.Scatter(
-            x=[times[-1], future_time],
-            y=[fitted[-1], future_moisture],
-            name="Forecast (up to 24h)",
-            mode="lines+markers",
-            line=dict(
-                color=COLORS["gold"],
-                dash="dot",
-                width=3,
-            ),
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=[times[-1], future_time],
+                y=[fitted[-1], future_moisture],
+                name="Forecast (up to 24h)",
+                mode="lines+markers",
+                line=dict(
+                    color=COLORS["gold"],
+                    dash="dot",
+                    width=3,
+                ),
+            )
+        )
 
     fig.update_xaxes(tickformat="%d %b %H:%M")
     fig.update_yaxes(range=[0, 100])
@@ -536,7 +530,7 @@ def fig_soil(snapshot, analysis=None):
     return fig
 
 
-#adding event effects graph
+# adding event effects graph
 def fig_event_effects(snapshot, analysis=None):
     """Compare Geralt's average mood before and after events."""
     fig = create_figure(
@@ -550,9 +544,9 @@ def fig_event_effects(snapshot, analysis=None):
 
     # Only include events with enough observations on both sides.
     valid = [
-        event for event in effects
-        if event["mood_before"] is not None
-        and event["mood_after"] is not None
+        event
+        for event in effects
+        if event["mood_before"] is not None and event["mood_after"] is not None
     ]
 
     if not valid:
@@ -563,9 +557,7 @@ def fig_event_effects(snapshot, analysis=None):
 
     # Sort by the absolute change in mood.
     valid.sort(
-        key=lambda event: abs(
-            event["mood_after"] - event["mood_before"]
-        ),
+        key=lambda event: abs(event["mood_after"] - event["mood_before"]),
         reverse=True,
     )
 
@@ -580,33 +572,32 @@ def fig_event_effects(snapshot, analysis=None):
     before = [event["mood_before"] for event in valid]
     after = [event["mood_after"] for event in valid]
 
-    changes = [
-        round(event["mood_after"] - event["mood_before"], 1)
-        for event in valid
-    ]
+    changes = [round(event["mood_after"] - event["mood_before"], 1) for event in valid]
 
-    fig.add_trace(go.Bar(
-        x=before,
-        y=labels,
-        orientation="h",
-        name="Before",
-        marker_color=COLORS["blue"],
-        hovertemplate="%{x:.1f} pts<extra>Before</extra>",
-    ))
+    fig.add_trace(
+        go.Bar(
+            x=before,
+            y=labels,
+            orientation="h",
+            name="Before",
+            marker_color=COLORS["blue"],
+            hovertemplate="%{x:.1f} pts<extra>Before</extra>",
+        )
+    )
 
-    fig.add_trace(go.Bar(
-        x=after,
-        y=labels,
-        orientation="h",
-        name="After",
-        marker_color=COLORS["green"],
-        customdata=changes,
-        hovertemplate=(
-            "%{x:.1f} pts<br>"
-            "Mood change: %{customdata:+.1f} pts"
-            "<extra>After</extra>"
-        ),
-    ))
+    fig.add_trace(
+        go.Bar(
+            x=after,
+            y=labels,
+            orientation="h",
+            name="After",
+            marker_color=COLORS["green"],
+            customdata=changes,
+            hovertemplate=(
+                "%{x:.1f} pts<br>Mood change: %{customdata:+.1f} pts<extra>After</extra>"
+            ),
+        )
+    )
 
     fig.update_layout(
         title=(
@@ -629,15 +620,10 @@ def fig_event_effects(snapshot, analysis=None):
     return fig
 
 
-
-#Corelation heatmap
+# Corelation heatmap
 def fig_correlations(snapshot, analysis=None):
     """Visualise correlations between all measured metrics."""
-    method = (
-        "Spearman"
-        if CORRELATION_METHOD == "ranked"
-        else "Pearson"
-    )
+    method = "Spearman" if CORRELATION_METHOD == "ranked" else "Pearson"
 
     fig = create_figure(
         f"{method} Correlation Matrix",
@@ -649,11 +635,7 @@ def fig_correlations(snapshot, analysis=None):
     metrics = correlations.get("metrics", [])
     matrix = correlations.get("matrix", [])
 
-    if not metrics or not matrix or not any(
-        value is not None
-        for row in matrix
-        for value in row
-    ):
+    if not metrics or not matrix or not any(value is not None for row in matrix for value in row):
         return empty_figure(
             fig,
             "Not enough variation for correlation analysis",
@@ -669,56 +651,44 @@ def fig_correlations(snapshot, analysis=None):
         "toxicity": "Toxicity",
     }
 
-    labels = [
-        metric_labels.get(metric, metric)
-        for metric in metrics
-    ]
+    labels = [metric_labels.get(metric, metric) for metric in metrics]
 
-    annotations = [
-        [
-            f"{value:.2f}" if value is not None else ""
-            for value in row
-        ]
-        for row in matrix
-    ]
+    annotations = [[f"{value:.2f}" if value is not None else "" for value in row] for row in matrix]
 
-    fig.add_trace(go.Heatmap(
-        x=labels,
-        y=labels,
-        z=matrix,
-        zmin=-1,
-        zmax=1,
-        zmid=0,
-        colorscale=[
-            [0, "#CB736B"],
-            [0.5, "#273A37"],
-            [1, "#409B83"],
-        ],
-        text=annotations,
-        texttemplate="%{text}",
-        textfont=dict(
-            size=11,
-            color=COLORS["text"],
-        ),
-        xgap=2,
-        ygap=2,
-        hoverongaps=False,
-        colorbar=dict(
-            title="r",
-            tickvals=[-1, 0, 1],
-            thickness=12,
-        ),
-        hovertemplate=(
-            "%{y} × %{x}<br>"
-            "Correlation: %{z:.2f}"
-            "<extra></extra>"
-        ),
-    ))
+    fig.add_trace(
+        go.Heatmap(
+            x=labels,
+            y=labels,
+            z=matrix,
+            zmin=-1,
+            zmax=1,
+            zmid=0,
+            colorscale=[
+                [0, "#CB736B"],
+                [0.5, "#273A37"],
+                [1, "#409B83"],
+            ],
+            text=annotations,
+            texttemplate="%{text}",
+            textfont=dict(
+                size=11,
+                color=COLORS["text"],
+            ),
+            xgap=2,
+            ygap=2,
+            hoverongaps=False,
+            colorbar=dict(
+                title="r",
+                tickvals=[-1, 0, 1],
+                thickness=12,
+            ),
+            hovertemplate=("%{y} × %{x}<br>Correlation: %{z:.2f}<extra></extra>"),
+        )
+    )
 
     fig.update_layout(
         title=(
-            f"{method} Correlation Matrix"
-            "<br><sup>Blank cells indicate undefined correlations</sup>"
+            f"{method} Correlation Matrix<br><sup>Blank cells indicate undefined correlations</sup>"
         ),
         margin=dict(l=110, r=25, t=85, b=100),
     )
@@ -731,6 +701,84 @@ def fig_correlations(snapshot, analysis=None):
     fig.update_yaxes(
         autorange="reversed",
         showgrid=False,
+    )
+
+    return fig
+
+
+def fig_needs_radar(snapshot, analysis=None):
+    """Compare current plant conditions with ideal conditions."""
+    fig = create_figure("Geralt's Care Needs", height=380)
+
+    if not snapshot["points"]:
+        return empty_figure(fig, "Waiting for measurements")
+
+    point = snapshot["points"][-1]
+    daytime = parse_time(point["time"]).hour in LAMP_HOURS
+
+    metrics = [
+        "soil_moisture",
+        "light",
+        "air_humidity",
+        "air_temperature",
+        "toxicity",
+    ]
+
+    categories = [
+        "Water",
+        "Light",
+        "Air",
+        "Temperature",
+        "Fertiliser safety",
+    ]
+
+    scores = []
+
+    for metric in metrics:
+        if metric == "light" and not daytime:
+            score = 100
+        else:
+            score = desirability(metric, point[metric]) * 100
+
+        scores.append(round(score, 1))
+
+    categories.append(categories[0])
+    scores.append(scores[0])
+
+    fig.add_trace(
+        go.Scatterpolar(
+            r=[100] * len(categories),
+            theta=categories,
+            name="Ideal",
+            mode="lines",
+            line=dict(color="#A6BBB1", dash="dot"),
+        )
+    )
+
+    fig.add_trace(
+        go.Scatterpolar(
+            r=scores,
+            theta=categories,
+            name="Current conditions",
+            fill="toself",
+            fillcolor="rgba(100,213,209,0.25)",
+            line=dict(color=COLORS["teal"], width=3),
+            hovertemplate="%{theta}: %{r:.1f}/100<extra>Score</extra>",
+        )
+    )
+
+    fig.update_layout(
+        polar=dict(
+            bgcolor=COLORS["plot"],
+            radialaxis=dict(
+                visible=True,
+                range=[0, 100],
+                gridcolor=COLORS["grid"],
+                tickvals=[25, 50, 75, 100],
+            ),
+            angularaxis=dict(gridcolor=COLORS["grid"]),
+        ),
+        margin=dict(l=95, r=95, t=80, b=35),
     )
 
     return fig

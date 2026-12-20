@@ -394,13 +394,14 @@ def _charts(snapshot: dict, analysis: dict | None) -> None:
     remaining = figures.CHARTS[1:]
 
     for index in range(0, len(remaining), 2):
-        names = remaining[index:index + 2]
+        names = remaining[index : index + 2]
         columns = st.columns(len(names), gap="medium")
 
         for column, name in zip(columns, names):
             with column:
                 with st.container(border=True):
                     render_chart(name)
+
 
 def _journal(snapshot: dict) -> None:
     st.subheader("ᛟ Witcher's journal")
@@ -449,7 +450,7 @@ def view() -> None:
         _card(snapshot)
     with right:
         _controls(snapshot)
-        
+
     _current_conditions(snapshot)
     analysis = _analysis(snapshot)
     _charts(snapshot, analysis)
