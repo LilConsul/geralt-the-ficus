@@ -296,16 +296,42 @@ def _analysis(snapshot: dict) -> dict | None:
 
 
 def _charts(snapshot: dict, analysis: dict | None) -> None:
-    st.subheader("ᚱ Charts")
+    st.subheader("ᚱ Visual Analytics")
+
     if not figures.CHARTS:
-        st.info("Charts: coming in issue 3")
+        st.info("No charts available yet.")
         return
-    for name in figures.CHARTS:
+
+    def render_chart(name: str) -> None:
         try:
-            st.plotly_chart(getattr(figures, name)(snapshot, analysis), key=f"chart_{name}")
+            figure = getattr(figures, name)(snapshot, analysis)
+
+            st.plotly_chart(
+                figure,
+                key=f"chart_{name}",
+                theme=None,
+                width="stretch",
+                config={"displaylogo": False},
+            )
+
         except Exception as error:
             st.warning(f"Chart {name} failed: {error}")
 
+    # Main health timeline occupies the full page width.
+    with st.container(border=True):
+        render_chart(figures.CHARTS[0])
+
+    # Remaining charts are displayed in pairs.
+    remaining = figures.CHARTS[1:]
+
+    for index in range(0, len(remaining), 2):
+        names = remaining[index:index + 2]
+        columns = st.columns(len(names), gap="medium")
+
+        for column, name in zip(columns, names):
+            with column:
+                with st.container(border=True):
+                    render_chart(name)
 
 def _journal(snapshot: dict) -> None:
     st.subheader("ᛟ Witcher's journal")
