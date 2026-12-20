@@ -108,6 +108,10 @@ def _markdown(app) -> str:
     return "\n".join(element.value for element in app.markdown)
 
 
+def _journal(app) -> str:
+    return str(app.dataframe[-1].value)  # the journal is the last table on the page
+
+
 def _info(app) -> str:
     return "\n".join(element.value for element in app.info)
 
@@ -136,10 +140,10 @@ def test_demo_click_writes_command_and_changes_the_view(app, demo_commands):
         ("set_toggle", "auto_water", True)
     ]
     assert app.toggle(key="cmd_auto_water").value is True
-    assert "turned on" in str(app.dataframe[0].value)
+    assert "turned on" in _journal(app)
     app.button(key="cmd_water_now").click()
     app.run()
-    assert "Watered by hand" in str(app.dataframe[0].value)
+    assert "Watered by hand" in _journal(app)
 
 
 def test_demo_reset_forgets_commands(app, demo_commands):
@@ -206,6 +210,22 @@ def test_live_toggle_waits_for_the_collector_without_snapping_back(app, tmp_path
     assert app.toggle(key="cmd_auto_water").value is False
     lines = (tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(line).get("enabled") for line in lines] == [False]
+
+
+def test_analysis_is_readable_with_raw_data_tucked_away(app):
+    app.run()
+    assert not app.exception
+    assert not [w.value for w in app.warning if "Analysis" in w.value]
+    assert "Thirsty now" in _markdown(app)  # the demo day ends with dry soil
+    assert [metric.label for metric in app.metric] == [
+        "Soil moisture",
+        "Temperature",
+        "Humidity",
+        "Light by day",
+    ]
+    assert "Watering" in list(app.dataframe[0].value["Event"])
+    raw = next(e for e in app.expander if e.label == "Raw data")
+    assert raw.proto.expanded is False and len(raw.json) == 1
 
 
 def test_stub_areas_degrade(app):
@@ -283,7 +303,7 @@ def _bars(app) -> list[str]:
 
 def test_card_has_one_health_bar(app):
     app.run()
-    assert len(app.metric) == 0
+    assert "Mood" not in [metric.label for metric in app.metric]
     assert len(_bars(app)) == 1 and _bars(app)[0].startswith("Health ")
 
 

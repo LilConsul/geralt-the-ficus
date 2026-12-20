@@ -15,6 +15,7 @@ from pathlib import Path
 import streamlit as st
 
 from geralt.analysis.stats import analyze
+from geralt.app import findings
 from geralt.charts import figures
 from geralt.core import sandbox
 from geralt.core.commands import append_command, controls_enabled
@@ -248,6 +249,35 @@ def _controls(snapshot: dict) -> None:
         st.caption("⏳ Waiting for the collector to apply your last command…")
 
 
+def _findings(snapshot: dict, result: dict) -> None:
+    """Show the analysis in words; the wording lives in geralt/app/findings.py."""
+    live = snapshot["source_mode"] == "simulation" and snapshot["status"] == "running"
+    time_scale = snapshot["time_scale"] if live else None
+    st.markdown(findings.forecast_text(result["soil_forecast"], time_scale))
+
+    st.markdown("**Time in the comfort range**")
+    shares = result["comfort_share"]
+    for column, (metric, share) in zip(st.columns(len(shares)), shares.items()):
+        column.metric(findings.METRIC_NAMES[metric], findings.percent(share))
+    st.caption(findings.weakest_text(shares))
+
+    st.markdown("**What changed his mood**")
+    effects = findings.effect_rows(result["event_effects"])
+    if effects:
+        st.dataframe(effects, hide_index=True, width="stretch")
+        st.caption(findings.EFFECTS_NOTE)
+    else:
+        st.caption("No events yet.")
+
+    unusual = findings.anomaly_rows(result["anomalies"])
+    if unusual:
+        st.markdown(f"**Unusual air readings: {len(unusual)}**")
+        st.dataframe(unusual, hide_index=True, width="stretch")
+
+    with st.expander("Raw data"):
+        st.json(result, expanded=False)
+
+
 def _analysis(snapshot: dict) -> dict | None:
     st.subheader("ᛞ Analysis")
     try:
@@ -258,7 +288,10 @@ def _analysis(snapshot: dict) -> dict | None:
     except Exception as error:  # a teammate's bug must not take the page down
         st.warning(f"Analysis failed: {error}")
         return None
-    st.json(result, expanded=False)
+    try:
+        _findings(snapshot, result)
+    except Exception as error:  # the charts can still use the result
+        st.warning(f"Analysis could not be shown: {error}")
     return result
 
 
