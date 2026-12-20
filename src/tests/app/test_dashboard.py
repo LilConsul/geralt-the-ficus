@@ -228,12 +228,17 @@ def test_analysis_is_readable_with_raw_data_tucked_away(app):
     assert raw.proto.expanded is False and len(raw.json) == 1
 
 
-def test_stub_areas_degrade(app):
+def test_dashboard_renders_all_charts(app):
     app.run()
+
     assert not app.exception
-    text = _info(app)
-    assert "Analysis: coming in issue 2" not in text
-    assert "Charts: coming in issue 3" in text
+    assert len(app.get("plotly_chart")) == 7
+
+    assert not [
+        warning.value
+        for warning in app.warning
+        if "Chart " in warning.value
+    ]
 
 
 CONTROL_KEYS = [
