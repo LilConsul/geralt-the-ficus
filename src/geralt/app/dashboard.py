@@ -14,12 +14,14 @@ from pathlib import Path
 
 import streamlit as st
 
+from geralt.analysis.health import assess
 from geralt.analysis.stats import analyze
 from geralt.app import findings
 from geralt.charts import figures
 from geralt.core import sandbox
 from geralt.core.commands import append_command, controls_enabled
 from geralt.core.contract import (
+    COMFORT,
     FRESH_SECONDS,
     SESSIONS_DIR,
     find_geralt_snapshots,
@@ -37,6 +39,7 @@ from geralt.persona.mood import (
     pick_line,
     visual_style,
 )
+from geralt.sim.model import LAMP_HOURS
 
 LINE_SECONDS = 8
 TOXICITY_OK = 40  # above this, toxicity lowers mood and health (analysis/health.py)
@@ -249,6 +252,72 @@ def _controls(snapshot: dict) -> None:
         st.caption("⏳ Waiting for the collector to apply your last command…")
 
 
+def _current_conditions(snapshot: dict) -> None:
+    """Display the latest environmental readings and care notices."""
+    st.subheader("ᚹ Current Conditions")
+
+    point = snapshot["points"][-1]
+    daytime = parse_time(point["time"]).hour in LAMP_HOURS
+
+    metrics = [
+        ("Soil moisture", "soil_moisture", "%"),
+        ("Temperature", "air_temperature", "°C"),
+        ("Humidity", "air_humidity", "%"),
+        ("Light", "light", " lux"),
+    ]
+
+    columns = st.columns(4)
+
+    for column, (label, metric, unit) in zip(columns, metrics):
+        value = point[metric]
+        low, high = COMFORT[metric]
+
+        if metric == "light" and not daytime:
+            status = "Night period"
+        elif value < low:
+            status = "Below comfort range"
+        elif high is not None and value > high:
+            status = "Above comfort range"
+        else:
+            status = "Comfortable"
+
+        with column:
+            with st.container(border=True):
+                st.caption(label)
+                st.markdown(f"### {value:,.1f}{unit}")
+
+                if status == "Comfortable":
+                    st.markdown(":green[Comfortable]")
+                elif status == "Night period":
+                    st.markdown(":blue[Night period]")
+                else:
+                    st.markdown(f":orange[{status}]")
+
+    # Use the existing health model for care recommendations.
+    conditions = {
+        **point,
+        "pests": snapshot["state"]["pests"],
+        "daytime": daytime,
+    }
+
+    try:
+        assessment = assess(conditions)
+        notices = assessment.get("notices", [])
+
+        with st.expander("Care recommendations", expanded=True):
+            if not notices:
+                st.success("All conditions are satisfactory.")
+            else:
+                for notice in notices:
+                    if notice["severity"] == "bad":
+                        st.error(notice["text"])
+                    else:
+                        st.info(notice["text"])
+
+    except Exception as error:
+        st.warning(f"Care assessment unavailable: {error}")
+
+
 def _findings(snapshot: dict, result: dict) -> None:
     """Show the analysis in words; the wording lives in geralt/app/findings.py."""
     live = snapshot["source_mode"] == "simulation" and snapshot["status"] == "running"
@@ -380,6 +449,8 @@ def view() -> None:
         _card(snapshot)
     with right:
         _controls(snapshot)
+        
+    _current_conditions(snapshot)
     analysis = _analysis(snapshot)
     _charts(snapshot, analysis)
     _journal(snapshot)
