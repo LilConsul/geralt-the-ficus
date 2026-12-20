@@ -1,20 +1,23 @@
 """Interactive Plotly visualisations for Geralt's dashboard."""
 
+from datetime import timedelta
 from html import escape
 
 import plotly.graph_objects as go
 
 from geralt.analysis.health import desirability
+from geralt.analysis.stats import SOIL_JUMP
 from geralt.core.contract import COMFORT, parse_time
 from geralt.persona.mood import mood_state
-from geralt.sim.model import LAMP_HOURS
+from geralt.sim.model import LAMP_HOURS, THIRSTY
 
 CHARTS = [
     "fig_timeline",
     "fig_comfort_map",
     "fig_needs_radar",
+    "fig_daily_light",
+    "fig_soil",
 ]
-
 COLORS = {
     "background": "#192825",
     "plot": "#14211F",
@@ -315,5 +318,212 @@ def fig_comfort_map(snapshot, analysis=None):
             min(100, max(hum_max, max(humidity)) + 7),
         ],
     )
+
+    return fig
+
+# Adding lightning graph
+
+
+def fig_daily_light(snapshot, analysis=None):
+    """Display daylight, night periods and the ideal light level."""
+    fig = create_figure(
+        "Daily Light Cycle",
+        "Simulated time",
+        "Light (lux)",
+    )
+
+    points = snapshot["points"]
+
+    if not points:
+        return empty_figure(fig, "Waiting for light readings")
+
+    times = [parse_time(p["time"]) for p in points]
+    light = [p["light"] for p in points]
+
+    start = times[0]
+    end = times[-1]
+
+    day = start.replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+
+    # Highlight night periods and daytime light requirements.
+    while day <= end:
+        dawn = day + timedelta(hours=min(LAMP_HOURS))
+        dusk = day + timedelta(hours=max(LAMP_HOURS) + 1)
+
+        night_periods = [
+            (day, dawn),
+            (dusk, day + timedelta(days=1)),
+        ]
+
+        for night_start, night_end in night_periods:
+            left = max(night_start, start)
+            right = min(night_end, end)
+
+            if left < right:
+                fig.add_vrect(
+                    x0=left,
+                    x1=right,
+                    fillcolor=COLORS["blue"],
+                    opacity=0.12,
+                    line_width=0,
+                    layer="below",
+                )
+
+        # Ideal light level applies only during daylight.
+        if max(dawn, start) < min(dusk, end):
+            fig.add_shape(
+                type="line",
+                x0=max(dawn, start),
+                x1=min(dusk, end),
+                y0=COMFORT["light"][0],
+                y1=COMFORT["light"][0],
+                line=dict(
+                    color=COLORS["green"],
+                    dash="dash",
+                    width=2,
+                ),
+            )
+
+        day += timedelta(days=1)
+
+    fig.add_trace(go.Scatter(
+        x=times,
+        y=light,
+        name="Light intensity",
+        mode="lines" if len(points) > 1 else "markers",
+        fill="tozeroy",
+        fillcolor="rgba(229,188,113,0.18)",
+        line=dict(
+            color=COLORS["gold"],
+            width=3,
+        ),
+        hovertemplate="%{y:,.0f} lux<extra>Light</extra>",
+    ))
+
+    fig.update_xaxes(tickformat="%d %b %H:%M")
+    fig.update_yaxes(rangemode="tozero")
+
+    return fig
+
+
+#adding soil moisture forecast
+def fig_soil(snapshot, analysis=None):
+    """Display soil moisture, comfort range and drying forecast."""
+    fig = create_figure(
+        "Soil Moisture & Water Forecast",
+        "Simulated time",
+        "Soil moisture (%)",
+    )
+
+    points = snapshot["points"]
+
+    if not points:
+        return empty_figure(fig, "Waiting for soil readings")
+
+    times = [parse_time(p["time"]) for p in points]
+    moisture = [p["soil_moisture"] for p in points]
+
+    low, high = COMFORT["soil_moisture"]
+
+    # Ideal soil moisture range.
+    fig.add_hrect(
+        y0=low,
+        y1=high,
+        fillcolor=COLORS["green"],
+        opacity=0.15,
+        line_width=0,
+        layer="below",
+    )
+
+    # Critical moisture threshold.
+    fig.add_hline(
+        y=THIRSTY,
+        line_color=COLORS["red"],
+        line_dash="dot",
+        annotation_text="Thirsty threshold",
+        annotation_position="bottom left",
+    )
+
+    # Actual sensor readings.
+    fig.add_trace(go.Scatter(
+        x=times,
+        y=moisture,
+        name="Soil moisture",
+        mode="lines" if len(points) > 1 else "markers",
+        line=dict(
+            color=COLORS["teal"],
+            width=3,
+        ),
+        hovertemplate="%{y:.1f}%<extra>Soil moisture</extra>",
+    ))
+
+    forecast = (analysis or {}).get("soil_forecast", {})
+    fitted = forecast.get("fitted", [])
+
+    # Historical linear fits calculated by the analysis module.
+    if len(fitted) == len(points) and any(
+        value is not None for value in fitted
+    ):
+        fit_times = []
+        fit_values = []
+
+        for i, value in enumerate(fitted):
+            # Do not connect separate drying periods.
+            if i > 0 and moisture[i] - moisture[i - 1] > SOIL_JUMP:
+                fit_times.append(times[i])
+                fit_values.append(None)
+
+            fit_times.append(times[i])
+            fit_values.append(value)
+
+        fig.add_trace(go.Scatter(
+            x=fit_times,
+            y=fit_values,
+            name="Linear drying fit",
+            mode="lines",
+            connectgaps=False,
+            line=dict(
+                color=COLORS["blue"],
+                dash="dash",
+                width=2,
+            ),
+        ))
+
+    hours = forecast.get("hours_to_thirsty")
+    slope = forecast.get("slope_per_hour")
+
+    # Project future moisture, assuming no additional watering.
+    if (
+        hours is not None
+        and hours > 0
+        and slope is not None
+        and slope < 0
+        and fitted
+        and fitted[-1] is not None
+    ):
+        horizon = min(hours, 24)
+        future_time = times[-1] + timedelta(hours=horizon)
+        future_moisture = fitted[-1] + slope * horizon
+
+        fig.add_trace(go.Scatter(
+            x=[times[-1], future_time],
+            y=[fitted[-1], future_moisture],
+            name="Forecast (up to 24h)",
+            mode="lines+markers",
+            line=dict(
+                color=COLORS["gold"],
+                dash="dot",
+                width=3,
+            ),
+        ))
+
+    fig.update_xaxes(tickformat="%d %b %H:%M")
+    fig.update_yaxes(range=[0, 100])
+    fig.update_layout(hovermode="x unified")
 
     return fig
