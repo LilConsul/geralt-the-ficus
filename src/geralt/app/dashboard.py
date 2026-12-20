@@ -15,6 +15,7 @@ from pathlib import Path
 import streamlit as st
 
 from geralt.analysis.stats import analyze
+from geralt.app import findings
 from geralt.charts import figures
 from geralt.core import sandbox
 from geralt.core.commands import append_command, controls_enabled
@@ -38,6 +39,7 @@ from geralt.persona.mood import (
 )
 
 LINE_SECONDS = 8
+TOXICITY_OK = 40  # above this, toxicity lowers mood and health (analysis/health.py)
 # Labels carry the Sign's rune where a Sign fits; icons are Material Symbols built into Streamlit.
 TOGGLE_LABELS = {
     "auto_water": "Auto-water",
@@ -55,22 +57,32 @@ ACTION_BUTTONS = [
 STALE_RUNNING_SECONDS = 3 * FRESH_SECONDS
 
 
-def _default_source(sessions: list[Path]) -> int:
-    """Open the newest live session (what `uv run app` just started), else the demo.
+def _describe_sessions(sessions: list[Path]) -> tuple[dict[str, str], int]:
+    """Return a readable label per session path, and the index of the source to open first.
 
-    A session still says "running" after its collector was killed, so it must
-    also have published recently.
+    That is the newest live session (what `uv run app` just started), else the demo (0).
+    A session still says "running" after its collector was killed, so a live one must
+    also have published recently. Start times are shown in this computer's timezone.
     """
     now = datetime.now(timezone.utc)
+    labels: dict[str, str] = {}
+    default = 0
     for number, latest in enumerate(sessions, start=1):
         try:
             document = json.loads(latest.read_text(encoding="utf-8"))
             age = (now - parse_time(document["published_at"])).total_seconds()
+            started = parse_time(document["started_at"]).astimezone()
         except OSError, ValueError, KeyError, TypeError:
+            labels[str(latest)] = latest.parent.name
             continue
-        if document.get("status") == "running" and age <= STALE_RUNNING_SECONDS:
-            return number
-    return 0
+        live = document.get("status") == "running" and age <= STALE_RUNNING_SECONDS
+        label = f"{'Live' if live else 'Stopped'} · {started:%d %b %H:%M:%S}"
+        if label in labels.values():  # Streamlit tells options apart by their label
+            label += f" · {latest.parent.name}"
+        labels[str(latest)] = label
+        if live and default == 0:
+            default = number
+    return labels, default
 
 
 st.set_page_config(page_title="Geralt the Ficus", page_icon="🌿", layout="wide")
@@ -83,10 +95,12 @@ st.markdown(
 with st.sidebar:
     st.header("Snapshot")
     sessions = find_geralt_snapshots(SESSIONS_DIR)
+    session_labels, default_source = _describe_sessions(sessions)
     choice = st.selectbox(
         "Source",
-        ["Demo", *[str(p) for p in sessions], "Custom path"],
-        index=_default_source(sessions),
+        ["Demo", *session_labels, "Custom path"],
+        index=default_source,
+        format_func=lambda option: session_labels.get(option, option),
         key="geralt_source",
     )
     if choice == "Demo":
@@ -156,9 +170,9 @@ def _card(snapshot: dict) -> None:
     line = _current_line(state, situations)
     style = visual_style(state_info["health"], state_info["alive"])
     st.markdown(card_html(image_for_state(state), style, state, line), unsafe_allow_html=True)
-    st.metric("Mood", f"{state_info['mood']:.0f} / 100")
     st.progress(int(round(state_info["health"])), text=f"Health {state_info['health']:.0f}")
-    st.progress(int(round(state_info["toxicity"])), text=f"Toxicity {state_info['toxicity']:.0f}")
+    if state_info["toxicity"] > TOXICITY_OK:
+        st.warning(f"Too much fertiliser: toxicity {state_info['toxicity']:.0f}")
     if situations:
         st.caption("Situation: " + ", ".join(situations))
 
@@ -235,6 +249,35 @@ def _controls(snapshot: dict) -> None:
         st.caption("⏳ Waiting for the collector to apply your last command…")
 
 
+def _findings(snapshot: dict, result: dict) -> None:
+    """Show the analysis in words; the wording lives in geralt/app/findings.py."""
+    live = snapshot["source_mode"] == "simulation" and snapshot["status"] == "running"
+    time_scale = snapshot["time_scale"] if live else None
+    st.markdown(findings.forecast_text(result["soil_forecast"], time_scale))
+
+    st.markdown("**Time in the comfort range**")
+    shares = result["comfort_share"]
+    for column, (metric, share) in zip(st.columns(len(shares)), shares.items()):
+        column.metric(findings.METRIC_NAMES[metric], findings.percent(share))
+    st.caption(findings.weakest_text(shares))
+
+    st.markdown("**What changed his mood**")
+    effects = findings.effect_rows(result["event_effects"])
+    if effects:
+        st.dataframe(effects, hide_index=True, width="stretch")
+        st.caption(findings.EFFECTS_NOTE)
+    else:
+        st.caption("No events yet.")
+
+    unusual = findings.anomaly_rows(result["anomalies"])
+    if unusual:
+        st.markdown(f"**Unusual air readings: {len(unusual)}**")
+        st.dataframe(unusual, hide_index=True, width="stretch")
+
+    with st.expander("Raw data"):
+        st.json(result, expanded=False)
+
+
 def _analysis(snapshot: dict) -> dict | None:
     st.subheader("ᛞ Analysis")
     try:
@@ -245,7 +288,10 @@ def _analysis(snapshot: dict) -> dict | None:
     except Exception as error:  # a teammate's bug must not take the page down
         st.warning(f"Analysis failed: {error}")
         return None
-    st.json(result, expanded=False)
+    try:
+        _findings(snapshot, result)
+    except Exception as error:  # the charts can still use the result
+        st.warning(f"Analysis could not be shown: {error}")
     return result
 
 

@@ -23,7 +23,7 @@ def test_card_html_applies_style(tmp_path):
     assert "grayscale(0.8)" in html
     assert "scale(0.64)" in html
     assert "data:image/svg+xml;base64," in html
-    assert "sad" in html
+    assert ">Sad</div>" in html
     assert "&lt;b&gt;water&lt;/b&gt;" in html
 
 

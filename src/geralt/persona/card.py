@@ -45,7 +45,8 @@ def card_html(image: Path | None, style: dict, state: str, line: str) -> str:
         '<div style="text-align: center;">'
         f'<div style="height: 440px; display: flex; align-items: center; '
         f'justify-content: center;">{picture}</div>'
-        f'<div style="font-size: 1.4rem; font-weight: 600; margin-top: 8px;">{html.escape(state)}</div>'
+        f'<div style="font-size: 1.4rem; font-weight: 600; margin-top: 8px;">'
+        f"{html.escape(state.capitalize())}</div>"
         f'<div style="font-size: 1.2rem; font-style: italic; margin-top: 4px;">'
         f"“{html.escape(line)}”</div>"
         "</div>"

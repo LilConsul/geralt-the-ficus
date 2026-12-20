@@ -55,8 +55,61 @@ def test_demo_is_the_default_without_a_running_session(app, sessions_dir, make_s
     assert app.selectbox(key="geralt_source").value == "Demo"
 
 
+def test_sources_have_readable_labels(app, sessions_dir, make_snapshot):
+    now = datetime.now(timezone.utc).isoformat()
+    _session(
+        sessions_dir,
+        "20261206T100000_aaaa",
+        make_snapshot(status="completed", started_at="2026-12-06T10:00:00+00:00"),
+    )
+    _session(
+        sessions_dir,
+        "20261206T110000_bbbb",
+        make_snapshot(published_at=now, started_at="2026-12-06T11:00:00+00:00"),
+    )
+    app.run()
+    old, new = (
+        datetime(2026, 12, 6, hour, tzinfo=timezone.utc).astimezone().strftime("%d %b %H:%M:%S")
+        for hour in (10, 11)
+    )
+    assert app.selectbox(key="geralt_source").options == [
+        "Demo",
+        f"Live · {new}",
+        f"Stopped · {old}",
+        "Custom path",
+    ]
+
+
+def test_sessions_started_together_stay_selectable(app, sessions_dir, make_snapshot):
+    first = _session(sessions_dir, "20261206T100000_aaaa", make_snapshot(status="completed"))
+    second = _session(sessions_dir, "20261206T100000_bbbb", make_snapshot(status="completed"))
+    app.run()
+    assert len(set(app.selectbox(key="geralt_source").options)) == 4
+    for path in (first, second):
+        app.selectbox(key="geralt_source").set_value(str(path)).run()
+        assert app.selectbox(key="geralt_source").value == str(path)
+
+
+def test_selection_survives_a_session_stopping(app, sessions_dir, make_snapshot):
+    """The browser sends the old "Live" label back after the label became "Stopped"."""
+    now = datetime.now(timezone.utc).isoformat()
+    path = _session(sessions_dir, "20261206T100000_aaaa", make_snapshot(published_at=now))
+    app.run()
+    stopped = make_snapshot(status="interrupted", published_at=now)
+    path.write_text(json.dumps(stopped), encoding="utf-8")
+    for _ in range(2):
+        app.run()
+        source = app.selectbox(key="geralt_source")
+        assert source.value == str(path)
+        assert source.options[1].startswith("Stopped")
+
+
 def _markdown(app) -> str:
     return "\n".join(element.value for element in app.markdown)
+
+
+def _journal(app) -> str:
+    return str(app.dataframe[-1].value)  # the journal is the last table on the page
 
 
 def _info(app) -> str:
@@ -87,10 +140,10 @@ def test_demo_click_writes_command_and_changes_the_view(app, demo_commands):
         ("set_toggle", "auto_water", True)
     ]
     assert app.toggle(key="cmd_auto_water").value is True
-    assert "turned on" in str(app.dataframe[0].value)
+    assert "turned on" in _journal(app)
     app.button(key="cmd_water_now").click()
     app.run()
-    assert "Watered by hand" in str(app.dataframe[0].value)
+    assert "Watered by hand" in _journal(app)
 
 
 def test_demo_reset_forgets_commands(app, demo_commands):
@@ -157,6 +210,22 @@ def test_live_toggle_waits_for_the_collector_without_snapping_back(app, tmp_path
     assert app.toggle(key="cmd_auto_water").value is False
     lines = (tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(line).get("enabled") for line in lines] == [False]
+
+
+def test_analysis_is_readable_with_raw_data_tucked_away(app):
+    app.run()
+    assert not app.exception
+    assert not [w.value for w in app.warning if "Analysis" in w.value]
+    assert "Thirsty now" in _markdown(app)  # the demo day ends with dry soil
+    assert [metric.label for metric in app.metric] == [
+        "Soil moisture",
+        "Temperature",
+        "Humidity",
+        "Light by day",
+    ]
+    assert "Watering" in list(app.dataframe[0].value["Event"])
+    raw = next(e for e in app.expander if e.label == "Raw data")
+    assert raw.proto.expanded is False and len(raw.json) == 1
 
 
 def test_stub_areas_degrade(app):
@@ -228,12 +297,36 @@ def test_medallion_follows_geralt(app, health, near_death):
         assert 'class="gm-box" data-level="trembling"' in _markdown(app)
 
 
+def _bars(app) -> list[str]:
+    return [bar.proto.text for bar in app.get("progress")]
+
+
+def test_card_has_one_health_bar(app):
+    app.run()
+    assert "Mood" not in [metric.label for metric in app.metric]
+    assert len(_bars(app)) == 1 and _bars(app)[0].startswith("Health ")
+
+
+@pytest.mark.parametrize(("toxicity", "warned"), [(40.0, False), (55.0, True)])
+def test_toxicity_shows_only_when_harmful(app, tmp_path, make_snapshot, toxicity, warned):
+    snapshot = make_snapshot()
+    snapshot["state"]["toxicity"] = toxicity
+    latest = tmp_path / "latest.json"
+    latest.write_text(json.dumps(snapshot), encoding="utf-8")
+    app.run()
+    app.selectbox(key="geralt_source").set_value("Custom path").run()
+    app.text_input(key="geralt_path").set_value(str(latest)).run()
+    warnings = [warning.value for warning in app.warning]
+    assert ("Too much fertiliser: toxicity 55" in warnings) is warned
+    assert any("fertiliser" in text for text in warnings) is warned
+
+
 def test_demo_care_changes_the_card_without_debug(app):
     app.run()
-    before = float(app.metric[0].value.split("/")[0])
+    before = float(_bars(app)[0].split()[1])
     app.button(key="cmd_water_now").click()
     app.run()
-    assert float(app.metric[0].value.split("/")[0]) > before
+    assert float(_bars(app)[0].split()[1]) > before
 
 
 def test_a_stale_running_session_is_not_the_default(app, sessions_dir, make_snapshot):

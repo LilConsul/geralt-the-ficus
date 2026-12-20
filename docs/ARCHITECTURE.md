@@ -56,6 +56,7 @@ src/geralt/
               stats.py      analyze: snapshot statistics                         Michał
   charts/     figures.py    fig_* functions (none yet)                           Viktoria
   app/        dashboard.py  the Streamlit page                                   Viktoria
+              findings.py   the wording of the Analysis section                  Viktoria
 src/tests/<area>/           tests mirror the packages
 src/scripts/dev-utils.py    the only two commands: uv run test, uv run app
 ```
@@ -82,12 +83,14 @@ A bug in teammate code must not stop the others' work:
 
 ## The page
 
-- **Source.** The sidebar picks the newest live session, else the demo. Any
-  `latest.json` can be opened through Custom path.
+- **Source.** The sidebar picks the newest live session, else the demo. Sessions are
+  listed as "Live" or "Stopped" with their local start time. Any `latest.json` can be
+  opened through Custom path.
 - **Refresh.** The page refreshes inside a fragment every 1, 2 or 5 s, and can pause.
 - **Geralt's card.**
   - Mood picks one of six photos: happy, fine, grumpy, sad, dying or dead.
-  - Health sets the size and grey level.
+  - Health is the only bar. It also sets the photo's size and grey level.
+  - Toxicity appears as a warning only above 40, where it starts to do harm.
   - A Witcher-flavoured line comes from `persona/assets/lines.json` and rotates every 8 s
     or when the situation changes.
   - The rune medallion is calm, humming or trembling.
@@ -95,6 +98,9 @@ A bug in teammate code must not stop the others' work:
   - On a live session: native switches for automation and buttons for actions.
   - Controls are enabled only while the session is `running` and fresh.
   - "Waiting for the collector…" shows until `last_command_id` matches the last click.
+- **Analysis.** A water forecast, the time spent in each comfort range, how mood changed
+  around events, and unusual air readings if there are any. The full `analyze` result,
+  with correlations and the soil fit, is under "Raw data".
 - **Demo.** Clicks go to `output/demo/commands.jsonl`, and `sandbox.apply_commands`
   shows their effect on a copy of the demo day. "Reset the demo" clears them.
 - **Debug.** A sidebar switch with one slider overrides mood and health on the card
