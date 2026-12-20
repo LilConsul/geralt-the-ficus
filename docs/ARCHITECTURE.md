@@ -82,12 +82,14 @@ A bug in teammate code must not stop the others' work:
 
 ## The page
 
-- **Source.** The sidebar picks the newest live session, else the demo. Any
-  `latest.json` can be opened through Custom path.
+- **Source.** The sidebar picks the newest live session, else the demo. Sessions are
+  listed as "Live" or "Stopped" with their local start time. Any `latest.json` can be
+  opened through Custom path.
 - **Refresh.** The page refreshes inside a fragment every 1, 2 or 5 s, and can pause.
 - **Geralt's card.**
   - Mood picks one of six photos: happy, fine, grumpy, sad, dying or dead.
-  - Health sets the size and grey level.
+  - Health is the only bar. It also sets the photo's size and grey level.
+  - Toxicity appears as a warning only above 40, where it starts to do harm.
   - A Witcher-flavoured line comes from `persona/assets/lines.json` and rotates every 8 s
     or when the situation changes.
   - The rune medallion is calm, humming or trembling.
