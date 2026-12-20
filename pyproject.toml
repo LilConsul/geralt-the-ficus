@@ -3,7 +3,7 @@ name = "geralt"
 version = "0.1.0"
 description = "Geralt of Rivia, the Ficus: a simulated houseplant with a Streamlit dashboard"
 requires-python = ">=3.15,<3.16"
-dependencies = ["packaging>=24", "streamlit>=1.37,<2"]
+dependencies = ["packaging>=24", "streamlit>=1.37,<2", "plotly>=6,<7"]
 
 # The only two project commands: `uv run test` and `uv run app`.
 [project.scripts]
