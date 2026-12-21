@@ -43,7 +43,7 @@ COMFORT = {
     "light": (5000.0, None),
 }
 TOGGLES = ("auto_water", "auto_window", "grow_lamp")
-ACTIONS = ("set_toggle", "water_now", "fertilize", "banish_pests", "revive")
+ACTIONS = ("set_toggle", "water_now", "open_window", "close_window", "fertilize", "banish_pests", "revive")
 EVENT_KINDS = (
     "water",
     "fertilize",

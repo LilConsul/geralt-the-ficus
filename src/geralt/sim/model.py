@@ -133,6 +133,12 @@ class PlantModel:
         if action == "water_now":
             self.soil = _clamp(self.soil + 35)
             return [self._event("water", "user", "Watered by hand")]
+        if action in ("open_window", "close_window"):
+            opened = action == "open_window"
+            self.window_open = opened
+            kind = "window_open" if opened else "window_close"
+            detail = "Window opened by hand" if opened else "Window closed by hand"
+            return [self._event(kind, "user", detail)]
         if action == "fertilize":
             self.toxicity = _clamp(self.toxicity + 20)
             self.mood = _clamp(self.mood + 8)

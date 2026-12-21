@@ -49,8 +49,11 @@ TOGGLE_LABELS = {
     "auto_window": "ᚨ Aard · Window",
     "grow_lamp": "ᛁ Igni · Lamp",
 }
+HALF_WIDTH = {"open_window", "close_window"}
 ACTION_BUTTONS = [
     ("water_now", "Water now", ":material/water_drop:"),
+    ("open_window", "Open window", ":material/window:"),
+    ("close_window", "Close window", ":material/close:"),
     ("fertilize", "Swallow", ":material/science:"),
     ("banish_pests", "ᛃ Yrden · Pests", ":material/pest_control:"),
     ("revive", "ᚲ Quen · Revive", ":material/shield:"),
@@ -245,8 +248,11 @@ def _controls(snapshot: dict) -> None:
 
     st.caption("Actions: Swallow fertilises · Yrden banishes pests · Quen revives")
 
+    pair = []
     for action, label, icon in ACTION_BUTTONS:
-        clicked = st.button(
+        pair = (pair or st.columns(2)) if action in HALF_WIDTH else []
+        slot = pair.pop(0) if pair else st
+        clicked = slot.button(
             label,
             key=f"cmd_{action}",
             icon=icon,
