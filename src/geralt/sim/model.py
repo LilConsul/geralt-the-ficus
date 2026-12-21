@@ -107,6 +107,7 @@ class PlantModel:
         self.sim_time = sim_start or datetime.now(timezone.utc).replace(microsecond=0)
         self._weather_since = self.sim_time
         self.toggles = {"auto_water": True, "auto_window": True, "grow_lamp": True}
+        self.lamp_manual: bool | None = None
         self.soil, self.mood, self.health, self.toxicity = 55.0, 75.0, 90.0, 0.0
         self.alive, self.window_open = True, False
         self.weather, self.pests = "sunny", None
@@ -139,6 +140,9 @@ class PlantModel:
             kind = "window_open" if opened else "window_close"
             detail = "Window opened by hand" if opened else "Window closed by hand"
             return [self._event(kind, "user", detail)]
+        if action in ("turn_lamp_on", "turn_lamp_off"):
+            self.lamp_manual = action == "turn_lamp_on"
+            return [self._event("toggle", "user", "Grow lamp turned " + ("on" if self.lamp_manual else "off"))]
         if action == "fertilize":
             self.toxicity = _clamp(self.toxicity + 20)
             self.mood = _clamp(self.mood + 8)
@@ -239,7 +243,11 @@ class PlantModel:
         hour = self._hour()
         daylight = sin(pi * (hour - 6) / 14) if 6 < hour < 20 else 0.0
         sun = daylight * 12000 * SUNLIGHT_FACTOR[self.weather]
-        lamp = GROW_LAMP_LUX if self.toggles["grow_lamp"] and int(hour) in LAMP_HOURS else 0.0
+        if self.lamp_manual is None:
+            lamp_on = self.toggles["grow_lamp"] and int(hour) in LAMP_HOURS
+        else:
+            lamp_on = self.lamp_manual
+        lamp = GROW_LAMP_LUX if lamp_on else 0.0
         noise = self.rng.gauss(0, 120) if sun + lamp > 0 else 0.0
         self.light = max(0.0, sun + lamp + noise)
         if self.window_open:

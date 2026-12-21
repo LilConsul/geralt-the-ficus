@@ -49,11 +49,13 @@ TOGGLE_LABELS = {
     "auto_window": "ᚨ Aard · Window",
     "grow_lamp": "ᛁ Igni · Lamp",
 }
-HALF_WIDTH = {"open_window", "close_window"}
+HALF_WIDTH = {"open_window", "close_window", "turn_lamp_on", "turn_lamp_off"}
 ACTION_BUTTONS = [
     ("water_now", "Water now", ":material/water_drop:"),
     ("open_window", "Open window", ":material/window:"),
     ("close_window", "Close window", ":material/close:"),
+    ("turn_lamp_on", "Lamp on", ":material/light_mode:"),
+    ("turn_lamp_off", "Lamp off", ":material/light_off:"),
     ("fertilize", "Swallow", ":material/science:"),
     ("banish_pests", "ᛃ Yrden · Pests", ":material/pest_control:"),
     ("revive", "ᚲ Quen · Revive", ":material/shield:"),

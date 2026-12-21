@@ -48,6 +48,10 @@ def _apply(snapshot: dict, command: dict) -> tuple[str, str] | None:
         return ("window_open" if opened else "window_close"), (
             "Window opened by hand" if opened else "Window closed by hand"
         )
+    if action in ("turn_lamp_on", "turn_lamp_off"):
+        enabled = action == "turn_lamp_on"
+        snapshot["toggles"]["grow_lamp"] = enabled
+        return "toggle", "Grow lamp turned " + ("on" if enabled else "off")
     if action == "fertilize":
         _change(snapshot, "toxicity", 20.0)
         _change(snapshot, "mood", 8.0)
