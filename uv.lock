@@ -168,7 +168,9 @@ name = "geralt"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "altair" },
     { name = "packaging" },
+    { name = "pandas" },
     { name = "streamlit" },
 ]
 
@@ -182,7 +184,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "altair", specifier = ">=5,<7" },
     { name = "packaging", specifier = ">=24" },
+    { name = "pandas", specifier = ">=2" },
     { name = "streamlit", specifier = ">=1.37,<2" },
 ]
 

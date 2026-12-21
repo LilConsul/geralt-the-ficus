@@ -75,7 +75,7 @@ Charts receive the analysis results as arguments and never compute them.
  └──────────────────────────────┬─────────────────────────────┼────┘
                                 │ read                        │ append
  ┌──────────── dashboard process (streamlit) ─────────────────┴────┐
- │ geralt_contract (validate) → analytics (pure) → charts (Plotly)  │
+ │ geralt_contract (validate) → analytics (pure) → charts (Altair)  │
  │ geralt_persona: mood → image + line; health → size/colour        │
  │ control panel → commands.jsonl · debug sliders (display only)    │
  └──────────────────────────────────────────────────────────────────┘
@@ -96,7 +96,7 @@ src/geralt/
   sim/        collector.py, __main__.py (collector loop)           Denys
   sim/        model.py, events.py                                  Valerii
   analysis/   health.py, stats.py                                  Michał
-  charts/     figures.py (Plotly)                                  Viktoria
+  charts/     figures.py (Altair)                                  Viktoria
   app/        dashboard.py (Streamlit): first version Denys, then  Viktoria
 src/tests/<area>/test_*.py  tests mirror src/geralt/<area>/      each owner
 src/tests/test_commands.py  project-level tests (the two commands)
@@ -256,7 +256,7 @@ def analyze(snapshot: dict) -> dict:
     }"""
 
 
-# geralt/charts/figures.py (issue 3): every function is fig_*(snapshot, analysis=None) -> go.Figure,
+# geralt/charts/figures.py (issue 3): every function is fig_*(snapshot, analysis=None) -> altair.TopLevelMixin,
 # where `analysis` is exactly the dict returned by analyze().
 ```
 
@@ -439,12 +439,12 @@ stands in for `assess()`.
 
 ### Issue 3: charts and the dashboard (Viktoria)
 - `geralt/charts/figures.py`: independent
-  `fig_*(snapshot, analysis=None) -> plotly.graph_objects.Figure` functions,
+  `fig_*(snapshot, analysis=None) -> altair.TopLevelMixin` functions,
   each developed against the demo snapshot. She picks the charts that tell the
   story best. Ideas: mood and health timeline with state colours and event
   markers; temperature × humidity comfort map; daily light with night shading;
   soil moisture with the forecast line; event-effect bars; correlation heatmap.
-  Adds `plotly` as a dependency.
+  Adds `altair` and `pandas` as dependencies.
 - `geralt/app/dashboard.py`: she owns the page from now on. She puts in the
   charts, Michał's notices (`assess()` on the latest point) and statistics
   (`analyze()`), and improves the layout and UI. She keeps the existing

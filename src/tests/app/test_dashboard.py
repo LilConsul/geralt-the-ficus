@@ -178,37 +178,62 @@ def test_stale_session_controls_stay_disabled(app, tmp_path, make_snapshot):
     assert app.toggle(key="cmd_auto_water").disabled is True
 
 
-def test_live_session_water_writes_command(app, tmp_path, make_snapshot):
-    snapshot = make_snapshot(published_at=datetime.now(timezone.utc).isoformat())
-    latest = tmp_path / "latest.json"
+def _publish_now(latest, snapshot) -> None:
+    """Stamp the snapshot as fresh, as a running collector would."""
+    snapshot["published_at"] = datetime.now(timezone.utc).isoformat()
     latest.write_text(json.dumps(snapshot), encoding="utf-8")
+
+
+def test_live_session_water_writes_command(app, tmp_path, make_snapshot):
+    snapshot = make_snapshot()
+    latest = tmp_path / "latest.json"
+
+    _publish_now(latest, snapshot)
+
     app.run()
     app.selectbox(key="geralt_source").set_value("Custom path")
     app.run()
+
+    _publish_now(latest, snapshot)
     app.text_input(key="geralt_path").set_value(str(latest))
     app.run()
+
     assert app.button(key="cmd_water_now").disabled is False
+
+    _publish_now(latest, snapshot)
     app.button(key="cmd_water_now").click()
     app.run()
+
     assert not app.exception
+
     lines = (tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()
+
     assert [json.loads(line)["action"] for line in lines] == ["water_now"]
 
 
 def test_live_toggle_waits_for_the_collector_without_snapping_back(app, tmp_path, make_snapshot):
-    snapshot = make_snapshot(published_at=datetime.now(timezone.utc).isoformat())
+    snapshot = make_snapshot()
     latest = tmp_path / "latest.json"
-    latest.write_text(json.dumps(snapshot), encoding="utf-8")
+
+    _publish_now(latest, snapshot)
+
     app.run()
     app.selectbox(key="geralt_source").set_value("Custom path")
     app.run()
+
+    _publish_now(latest, snapshot)
     app.text_input(key="geralt_path").set_value(str(latest))
     app.run()
+
+    _publish_now(latest, snapshot)
     app.toggle(key="cmd_auto_water").set_value(False)
     app.run()
-    app.run()  # the snapshot still says ON: the switch must not jump back
+    app.run()
+
     assert app.toggle(key="cmd_auto_water").value is False
+
     lines = (tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()
+
     assert [json.loads(line).get("enabled") for line in lines] == [False]
 
 
@@ -228,12 +253,13 @@ def test_analysis_is_readable_with_raw_data_tucked_away(app):
     assert raw.proto.expanded is False and len(raw.json) == 1
 
 
-def test_stub_areas_degrade(app):
+def test_dashboard_renders_all_charts(app):
     app.run()
+
     assert not app.exception
-    text = _info(app)
-    assert "Analysis: coming in issue 2" not in text
-    assert "Charts: coming in issue 3" in text
+    assert len(app.get("vega_lite_chart")) == 7
+
+    assert not [warning.value for warning in app.warning if "Chart " in warning.value]
 
 
 CONTROL_KEYS = [
@@ -338,3 +364,38 @@ def test_a_stale_running_session_is_not_the_default(app, sessions_dir, make_snap
     )
     app.run()
     assert app.selectbox(key="geralt_source").value == "Demo"
+
+
+def test_demo_recommendation_writes_water_command(app, demo_commands):
+    app.run()
+
+    button = app.button(key="recommend_water_now")
+    assert button.disabled is False
+
+    button.click()
+    app.run()
+
+    assert not app.exception
+
+    commands = [json.loads(line) for line in demo_commands.read_text(encoding="utf-8").splitlines()]
+
+    assert [command["action"] for command in commands] == ["water_now"]
+    assert "Watered by hand" in _journal(app)
+
+
+def test_stale_session_recommendation_is_disabled(app, tmp_path, make_snapshot):
+    snapshot = make_snapshot()
+    snapshot["points"][-1]["soil_moisture"] = 11.0
+
+    latest = tmp_path / "latest.json"
+    latest.write_text(json.dumps(snapshot), encoding="utf-8")
+
+    app.run()
+    app.selectbox(key="geralt_source").set_value("Custom path")
+    app.run()
+
+    app.text_input(key="geralt_path").set_value(str(latest))
+    app.run()
+
+    assert not app.exception
+    assert app.button(key="recommend_water_now").disabled is True

@@ -44,7 +44,7 @@ src/geralt/
   persona/    Geralt's moods, lines, images, medallion           Denys
   sim/        collector loop (Denys); model and random events    Valerii
   analysis/   health rules, notices and statistics               Michał
-  charts/     Plotly figures                                     Viktoria
+  charts/     Altair figures                                     Viktoria
   app/        Streamlit dashboard (first version by Denys)       Viktoria
 src/tests/<area>/  tests, same layout as src/geralt/
 src/scripts/       the two commands (test, app)
